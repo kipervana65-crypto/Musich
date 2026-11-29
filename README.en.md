@@ -85,8 +85,10 @@ flowchart LR
 docker run -d --name musich --restart unless-stopped \
   -p 2290:2290 \
   -v ./music:/music -v ./data:/data \
-  ghcr.io/rozev-and/musich:latest
+  rozev/musich:latest
 ```
+
+The image on Docker Hub (`rozev/musich`) and on GitHub (`ghcr.io/rozev-and/musich`) is the same one, for PCs and Raspberry Pi.
 
 Open `http://<server-address>:2290` and create an account. Music folders, users, domain — everything else is in the interface, no config files.
 
@@ -96,7 +98,7 @@ Open `http://<server-address>:2290` and create an account. Music folders, users,
 ```yaml
 services:
   musich:
-    image: ghcr.io/rozev-and/musich:latest
+    image: rozev/musich:latest
     restart: unless-stopped
     ports: ["2290:2290"]
     volumes:

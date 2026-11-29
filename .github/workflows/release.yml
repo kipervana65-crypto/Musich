@@ -4,7 +4,8 @@
 #   - приложение для Android — MUSICH.apk и MUSICH-<версия>.apk, подписанные ключом из секретов
 #     ANDROID_KEYSTORE (файл .jks в base64), ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS, ANDROID_KEY_PASSWORD.
 #     Нет секретов — APK в релиз не попадает (у форков, например);
-#   - Docker-образ для ПК и Raspberry Pi (amd64 + arm64) — ghcr.io/<владелец>/musich:<версия> и :latest.
+#   - Docker-образ для ПК и Raspberry Pi (amd64 + arm64) — ghcr.io/<владелец>/musich:<версия> и :latest,
+#     и тот же образ на Docker Hub (<логин>/musich), если заданы секреты DOCKERHUB_USERNAME и DOCKERHUB_TOKEN;
 # Кнопки «Скачать» в README ведут сюда: releases/latest/download/MUSICH-Setup.exe и ghcr.io/…/musich:latest.
 # Проверка подлинности: рядом с .exe — SHA256SUMS.txt; у .exe и образа — подпись GitHub о том, где и из какого кода
 # они собраны (gh attestation verify MUSICH-Setup.exe -R rozev-and/Musich). С известной серьёзной дырой в зависимостях
@@ -161,6 +162,8 @@ jobs:
 
   docker:
     runs-on: ubuntu-latest
+    env:
+      DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
     steps:
       - uses: actions/checkout@v4
       - uses: docker/setup-qemu-action@v3
@@ -170,11 +173,19 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Вход в Docker Hub
+        if: env.DOCKERHUB_USERNAME != ''
+        uses: docker/login-action@v3
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
       - name: Имя образа и теги
         id: meta
         uses: docker/metadata-action@v5
         with:
-          images: ghcr.io/${{ github.repository_owner }}/musich
+          images: |
+            ghcr.io/${{ github.repository_owner }}/musich
+            name=docker.io/${{ env.DOCKERHUB_USERNAME }}/musich,enable=${{ env.DOCKERHUB_USERNAME != '' }}
           tags: |
             type=semver,pattern={{version}}
             type=raw,value=latest

@@ -47,7 +47,7 @@ import { ArtistLinks } from './ArtistLinks'
 import { fmtSize, getLang, t as tx, tn } from '../i18n'
 import { fmtTime, isOnDevice } from '../lib/format'
 import { SLEEP_OPTIONS } from './PlayerExtras'
-import { previousId, selectCurrent, upcoming, usePick, useStore } from '../store'
+import { playOrder, previousId, selectCurrent, upcoming, usePick, useStore, type State } from '../store'
 import type { Track } from '../types'
 import { Modal } from './Dialogs'
 import { CropDialog } from './CropDialog'
@@ -438,6 +438,8 @@ function useSwipeDown(onClose: () => void) {
     let v = 0
     let cur = 0
     const onStart = (e: TouchEvent) => {
+      // открыта очередь (она внутри плеера) — её листают, а не закрывают: выход только «назад» или стрелкой
+      if (useStore.getState().phoneQueue) return
       if (e.touches.length !== 1 || el.scrollTop > 0) return
       const t = e.touches[0]
       start = { x: t.clientX, y: t.clientY }
@@ -1169,6 +1171,13 @@ function FullVolume() {
 
 const QUEUE_PAGE = 40
 
+/** Телефон: всё, что в порядке очереди стоит выше играющего (сыграно или было раньше в списке) — тусклым над ним */
+const earlierIds = (st: State) => {
+  const ids = playOrder(st)
+  const i = ids.indexOf(st.currentId ?? '')
+  return i > 0 ? ids.slice(0, i).filter((id) => !st.upNext.includes(id)) : []
+}
+
 function QueuePanel({ open, full }: { open: boolean; full?: boolean }) {
   const s = usePick('tracks', 'history', 'currentId', 'upNext', 'queueName')
   const index = useMemo(() => new Map(s.tracks.map((t) => [t.id, t])), [s.tracks])
@@ -1186,6 +1195,11 @@ function QueuePanel({ open, full }: { open: boolean; full?: boolean }) {
   // телефон: рисуем «Дальше» порциями — сотни строк сразу тормозили смахивание и нажатие
   const [limit, setLimit] = useState(QUEUE_PAGE)
   const moreRef = useRef<HTMLDivElement>(null)
+  // выше играющего — последние beforeCap (в «Все треки» их могут быть тысячи); «Ещё» сверху добавляет
+  const [beforeCap, setBeforeCap] = useState(150)
+  const beforeIds = useStore(useShallow((st) => (full ? earlierIds(st).slice(-beforeCap) : [])))
+  const beforeTotal = useStore((st) => (full ? earlierIds(st).length : 0))
+  const before = beforeIds.map(byId).filter((t) => !!t)
   useEffect(() => {
     const el = moreRef.current
     if (!full || !el || limit >= next.length) return
@@ -1210,12 +1224,19 @@ function QueuePanel({ open, full }: { open: boolean; full?: boolean }) {
   let n = 0
   const delay = (): CSSProperties => ({ animationDelay: `${Math.min(n++, 14) * 35}ms` })
 
-  // телефон: одним списком — сыгранное, текущий (подсвечен), дальше; без заголовков
+  // телефон: очередь одним списком в своём порядке — выше играющего тусклое (сыграно или раньше в списке), ниже обычное.
+  // Нажатие ничего не сдвигает: строки те же, меняется только тусклость (overflow-anchor: none — браузер не подкручивает)
   if (full)
     return (
-      <div ref={boxRef} className="relative h-full w-full overflow-y-auto pb-6">
-        {played.map((t, i) => (
-          <PhoneQueueRow key={`${t.id}-${i}`} t={t} fade={0.45 + (0.35 * (i + 1)) / played.length} />
+      <div ref={boxRef} className="relative h-full w-full overflow-y-auto pb-6 [overflow-anchor:none]">
+        {beforeTotal > before.length && (
+          <button onClick={() => setBeforeCap((c) => c + 300)} className="w-full py-3 text-sm text-ink-muted">
+            {tx('common.more')} · {beforeTotal - before.length}
+          </button>
+        )}
+        {/* тусклый трек — нажал, и очередь идёт с него: всё ниже снова обычное */}
+        {before.map((t) => (
+          <PhoneQueueRow key={t.id} t={t} fade={0.45} />
         ))}
         {cur && (
           <div ref={nowRef}>
@@ -1411,7 +1432,7 @@ function EditableQueue({ tracks, manual }: { tracks: Track[]; manual: Set<string
                 <Trash size={18} />
               </div>
             )}
-            <div style={style} className={cx('relative bg-page', dragging && 'shadow-2xl ring-1 ring-line')}>
+            <div style={style} className={cx('relative', (dragging || swipe?.i === k || gone?.i === k) && 'bg-page', dragging && 'shadow-2xl ring-1 ring-line')}>
               <PhoneQueueRow t={t} tag={manual.has(t.id) ? tx('player.queuedTag') : undefined} handle ahead />
             </div>
           </div>

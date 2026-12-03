@@ -222,7 +222,7 @@ export const EQ_PRESETS: { id: 'flat' | 'bass' | 'vocal' | 'treble' | 'night'; g
   { id: 'night', gains: [3, 1, 0, -2, -5] },
 ]
 
-interface State {
+export interface State {
   lang: Lang
   account: Account
   saveAccount: (patch: Partial<Account>) => void
@@ -1491,7 +1491,7 @@ export const useStore = create<State>((set, get) => {
   const onPower = (p: Power) => {
     const was = get().power
     if (!isHost && was.visible && !p.visible) hiddenAt = Date.now()
-    if (!isHost && !was.visible && p.visible && get().hasPin && hiddenAt && Date.now() - hiddenAt > 30_000) set({ locked: true })
+    if (!isHost && !was.visible && p.visible && pinCode.hasLock() && hiddenAt && Date.now() - hiddenAt > 30_000) set({ locked: true })
     const saving = savingOf(get().ui, p)
     set({ power: { ...p, saving } })
     applySaver(saving)
@@ -2263,7 +2263,7 @@ export const useStore = create<State>((set, get) => {
     standalone: false,
     binding: false,
     mergePending: !isHost && loadFlag(MERGE_KEY),
-    locked: !isHost && pinCode.hasPin(),
+    locked: !isHost && pinCode.hasLock(),
     hasPin: !isHost && pinCode.hasPin(),
     unlock: async (pin) => {
       const ok = await pinCode.checkPin(pin)
@@ -2273,17 +2273,14 @@ export const useStore = create<State>((set, get) => {
     unlockBio: async () => {
       const bio = await import('./lib/biometric')
       if (!bio.bioEnabled()) return false
-      const ok = await bio.bioVerify(t('bio.prompt'), t('bio.usePin'))
+      // без PIN запасной вход — блокировка телефона (иначе отменил окно — и не войти)
+      const ok = await bio.bioVerify(t('bio.prompt'), t('bio.usePin'), !pinCode.hasPin())
       if (ok) set({ locked: false })
       return ok
     },
     setPinCode: async (pin) => {
       if (pin) await pinCode.setPin(pin)
-      else {
-        pinCode.clearPin()
-        // без PIN нет и входа по отпечатку: он только открывает экран PIN
-        ;(await import('./lib/biometric')).setBioEnabled(false)
-      }
+      else pinCode.clearPin()
       set({ hasPin: !!pin, locked: false })
     },
     tokens: [],

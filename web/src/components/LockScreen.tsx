@@ -2,7 +2,7 @@ import { Delete, Fingerprint } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { t } from '../i18n'
 import { bioEnabled } from '../lib/biometric'
-import { pinLength } from '../lib/pin'
+import { hasPin, pinLength } from '../lib/pin'
 import { useStore } from '../store'
 import { Logo } from './Nav'
 import { cx } from './ui'
@@ -38,6 +38,22 @@ export function LockScreen() {
   // widget-text: внутри page-layer текст на блоке — цветом блока, а не страницы
   // крупные кнопки: по 80 px — по ним легко попасть большим пальцем
   const key = 'widget-text grid h-20 w-20 place-items-center rounded-full bg-card text-3xl text-fg transition-transform active:scale-90'
+
+  // своего PIN нет — защищает только отпечаток или лицо: вместо клавиатуры одна большая кнопка (запасной вход — блокировка телефона)
+  if (!hasPin())
+    return (
+      <div className="page-layer fixed inset-0 z-[100] flex flex-col items-center justify-center gap-10 p-6" style={{ paddingTop: 'var(--safe-top)' }}>
+        <Logo />
+        <button
+          onClick={() => void unlockBio()}
+          aria-label={t('bio.retry')}
+          className="widget-text grid h-28 w-28 place-items-center rounded-full bg-card text-fg transition-transform active:scale-90"
+        >
+          <Fingerprint size={52} strokeWidth={1.4} />
+        </button>
+        <span className="text-sm text-ink-muted">{t('bio.retry')}</span>
+      </div>
+    )
 
   return (
     <div className="page-layer fixed inset-0 z-[100] flex flex-col items-center justify-center gap-10 p-6" style={{ paddingTop: 'var(--safe-top)' }}>

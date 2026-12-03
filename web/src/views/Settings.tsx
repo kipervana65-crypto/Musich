@@ -1475,7 +1475,8 @@ function BioRow() {
   if (!avail && !import.meta.env.DEV) return null
   const change = async (v: boolean) => {
     const b = await import('../lib/biometric')
-    if (v && !(await b.bioVerify(t('bio.prompt'), t('common.cancel')))) return toast(t('bio.failed'), 'error')
+    const { hasPin } = await import('../lib/pin')
+    if (v && !(await b.bioVerify(t('bio.prompt'), t('common.cancel'), !hasPin()))) return toast(t('bio.failed'), 'error')
     b.setBioEnabled(v)
     setOn(v)
   }
@@ -1518,8 +1519,8 @@ function PinSettings() {
       <Row title={t('pin.title')}>
         <Toggle on={hasPin} onChange={() => setOpen(true)} />
       </Row>
-      {/* в разработке (vite dev) строка видна всегда — посмотреть вид в браузере; в сборках — только с PIN */}
-      {(hasPin || import.meta.env.DEV) && <BioRow />}
+      {/* отпечаток — и без PIN-кода (строки нет, если на телефоне не настроены отпечаток, лицо или блокировка) */}
+      <BioRow />
       {open && (
         <Sheet title={hasPin ? t('pin.turnOff') : t('pin.turnOn')} hint={hasPin ? t('pin.enterCurrent') : t('pin.forgot')} onClose={close}>
           <form

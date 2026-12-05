@@ -590,6 +590,12 @@ describe('MUSICH_TOKEN из окружения (для старых клиент
     assert.equal(up.statusCode, 401)
   })
 
+  test('задать владельцу пароль — только с этим токеном, а не первому, кто открыл', async () => {
+    const body = { login: 'thief', password: 'thief-password-1', name: 'x' }
+    assert.equal((await s.app.inject({ method: 'POST', url: '/api/auth/setup', payload: body })).statusCode, 401)
+    assert.equal((await s.app.inject('/api/auth/status')).json().setupDone, false)
+  })
+
   test('неизвестный путь API → 404 ApiError', async () => {
     const res = await s.app.inject({ url: '/api/nope', headers: { authorization: 'Bearer secret-token' } })
     assert.equal(res.statusCode, 404)

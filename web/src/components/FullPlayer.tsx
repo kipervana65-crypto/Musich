@@ -44,10 +44,10 @@ import { artistsOf, hasArtist } from '../lib/artists'
 import { trackCover } from '../lib/covers'
 import { prefetchCover, sizedSrc } from '../lib/thumbs'
 import { ArtistLinks } from './ArtistLinks'
-import { fmtSize, getLang, t as tx, tn } from '../i18n'
+import { fmtSize, getLang, shown, t as tx, tn } from '../i18n'
 import { fmtTime, isOnDevice } from '../lib/format'
 import { SLEEP_OPTIONS } from './PlayerExtras'
-import { playOrder, previousId, selectCurrent, upcoming, usePick, useStore, type State } from '../store'
+import { playOrder, previousId, queueAt, selectCurrent, upcoming, usePick, useStore, type State } from '../store'
 import type { Track } from '../types'
 import { Modal } from './Dialogs'
 import { CropDialog } from './CropDialog'
@@ -55,7 +55,7 @@ import { mediaUrl } from '../lib/api'
 import { Cover, cx, IconBtn, Seek, StatusMark, Toggle } from './ui'
 import { PosSeek, PosTime } from './Position'
 import { useShallow } from 'zustand/react/shallow'
-import { isHost } from '../mode'
+import { isHost, ownVolume } from '../mode'
 
 /** Круглая кнопка поверх обложки */
 function Round({ children, onClick, title, active, size = 'md' }: { children: ReactNode; onClick: () => void; title: string; active?: boolean; size?: 'sm' | 'md' }) {
@@ -179,7 +179,7 @@ export function FullPlayer() {
       className={cx('full-player fixed inset-0 z-40 flex flex-col overflow-y-auto text-ink', leaving && 'full-player-out pointer-events-none')}
     >
       <div className="flex justify-end p-5">
-        <IconBtn title={tx('player.collapse')} onClick={() => setFullPlayer(false)} className="h-11 w-11 bg-card-3">
+        <IconBtn title={tx('player.collapse')} onClick={() => setFullPlayer(false)} className="widget-text h-11 w-11 bg-card-3">
           <ChevronDown size={20} />
         </IconBtn>
       </div>
@@ -208,7 +208,7 @@ export function FullPlayer() {
               <div
                 inert={!menuOpen}
                 className={cx(
-                  'absolute inset-y-0 right-full me-8 w-72 transition-[opacity,transform] duration-500 ease-[cubic-bezier(.2,.8,.2,1)] will-change-transform',
+                  'absolute inset-y-0 right-full mr-8 w-72 transition-[opacity,transform] duration-500 ease-[cubic-bezier(.2,.8,.2,1)] will-change-transform',
                   menuOpen ? 'translate-x-0 opacity-100' : 'pointer-events-none translate-x-8 opacity-0',
                 )}
               >
@@ -289,7 +289,7 @@ export function FullPlayer() {
           </div>
 
           {/* на телефоне громкость — кнопками телефона, своей в приложении нет */}
-          {isHost && <FullVolume />}
+          {ownVolume && <FullVolume />}
         </div>
 
         </div>
@@ -422,26 +422,34 @@ function useCoverSwipe(go: { next?: () => void; prev?: () => void }) {
  * Отпустил дальше пятой части экрана или резко — уезжает вниз и закрывается; иначе возвращается на место.
  * Слушаем touch-события сами (не passive): иначе браузер забирает жест на прокрутку и «потянуть, чтобы обновить»
  */
-function useSwipeDown(onClose: () => void) {
+function useSwipeDown(onClose: () => void, onRight?: () => void) {
   const box = useRef<HTMLDivElement>(null)
   const [dy, setDy] = useState(0)
   const [anim, setAnim] = useState(false) // плавно доехать до конца или вернуться; во время жеста — без задержки
   const [gone, setGone] = useState(false) // закрыли жестом: плеер уже внизу, обычная анимация закрытия не нужна
   const close = useRef(onClose)
   close.current = onClose
+  const right = useRef(onRight)
+  right.current = onRight
   useEffect(() => {
     const el = box.current
     if (!el) return
     let start: { x: number; y: number } | null = null
-    let mode: 'down' | 'other' | null = null
+    let mode: 'down' | 'right' | 'other' | null = null
+    let dxNow = 0
     let last = { y: 0, t: 0 }
     let v = 0
     let cur = 0
+    let canRight = false
     const onStart = (e: TouchEvent) => {
       // открыта очередь (она внутри плеера) — её листают, а не закрывают: выход только «назад» или стрелкой
       if (useStore.getState().phoneQueue) return
       if (e.touches.length !== 1 || el.scrollTop > 0) return
+      // обложку листают вбок, по полосе — перематывают: там свои жесты
+      const right0 = !(e.target as Element).closest?.('[data-own-swipe]')
       const t = e.touches[0]
+      dxNow = 0
+      canRight = right0
       start = { x: t.clientX, y: t.clientY }
       mode = null
       last = { y: t.clientY, t: e.timeStamp }
@@ -452,7 +460,13 @@ function useSwipeDown(onClose: () => void) {
       const t = e.touches[0]
       const dx = t.clientX - start.x
       const d = t.clientY - start.y
-      if (!mode && (Math.abs(dx) > 8 || Math.abs(d) > 8)) mode = d > 0 && d > Math.abs(dx) && el.scrollTop <= 0 ? 'down' : 'other'
+      if (!mode && (Math.abs(dx) > 8 || Math.abs(d) > 8))
+        mode = d > 0 && d > Math.abs(dx) && el.scrollTop <= 0 ? 'down' : canRight && dx > 0 && dx > Math.abs(d) ? 'right' : 'other'
+      if (mode === 'right') {
+        e.preventDefault()
+        dxNow = dx
+        return
+      }
       if (mode !== 'down') return
       e.preventDefault()
       const dt = e.timeStamp - last.t
@@ -471,6 +485,7 @@ function useSwipeDown(onClose: () => void) {
           setTimeout(() => close.current(), 200)
         } else setDy(0)
       }
+      if (mode === 'right' && dxNow > 70) right.current?.()
       start = null
       mode = null
       cur = 0
@@ -495,12 +510,14 @@ function PhoneShell({ cur, leaving }: { cur: Track; leaving: boolean }) {
   const setFullPlayer = useStore((s) => s.setFullPlayer)
   const tintOn = useStore((s) => s.ui.coverTint)
   const tint = useCoverTint(tintOn ? trackCover(cur, covers) : undefined)
-  const swipe = useSwipeDown(() => setFullPlayer(false))
+  const setPhoneQueue = useStore((s) => s.setPhoneQueue)
+  // вниз — закрыть плеер, вправо — открыть очередь
+  const swipe = useSwipeDown(() => setFullPlayer(false), () => setPhoneQueue(true))
   return (
     <div
       ref={swipe.box}
       style={{ ...(tint ? { backgroundColor: `color-mix(in srgb, ${tint} 38%, var(--page))` } : {}), ...swipe.style }}
-      className={cx('full-player fixed inset-0 z-40 flex flex-col overflow-y-auto text-ink', leaving && !swipe.gone && 'full-player-out', leaving && 'pointer-events-none')}
+      className={cx('full-player fixed inset-0 z-40 flex flex-col overflow-hidden text-ink', leaving && !swipe.gone && 'full-player-out', leaving && 'pointer-events-none')}
     >
       <PhonePlayer cur={cur} />
     </div>
@@ -590,17 +607,24 @@ function PhonePlayer({ cur }: { cur: Track }) {
   return (
     <>
       <div className="flex shrink-0 items-center justify-between p-5">
-        <IconBtn title={tx('player.collapse')} onClick={() => s.setFullPlayer(false)} className="h-11 w-11 bg-card-3">
+        <IconBtn title={tx('player.collapse')} onClick={() => s.setFullPlayer(false)} className="widget-text h-11 w-11 bg-card-3">
           <ChevronDown size={20} />
         </IconBtn>
-        <IconBtn title={tx('player.queue')} onClick={() => s.setPhoneQueue(true)} className="h-11 w-11 bg-card-3">
+        <IconBtn title={tx('player.queue')} onClick={() => s.setPhoneQueue(true)} className="widget-text h-11 w-11 bg-card-3">
           <ListMusic size={19} />
         </IconBtn>
       </div>
 
-      <div className="mx-auto flex w-full max-w-md flex-1 flex-col items-center px-5 pb-8">
-        <div className="flex min-h-[calc(100svh-var(--safe-top)-var(--safe-bottom)-84px)] w-full flex-col items-center justify-center">
-        <div ref={swipe.box} {...swipe.handlers} className="relative aspect-square w-full shrink-0 touch-pan-y select-none">
+      {/* экран не прокручивается: всё в высоту окна, обложка уменьшается, если места мало (остальное — ~480 px) */}
+      <div className="mx-auto flex min-h-0 w-full max-w-md flex-1 flex-col items-center px-5" style={{ paddingBottom: 'calc(var(--safe-bottom) + 16px)' }}>
+        <div className="flex min-h-0 w-full flex-1 flex-col items-center justify-center">
+        <div
+          ref={swipe.box}
+          {...swipe.handlers}
+          data-own-swipe
+          className="relative aspect-square shrink-0 touch-pan-y select-none"
+          style={{ width: 'min(100%, calc(100svh - var(--safe-top) - var(--safe-bottom) - 480px))' }}
+        >
           <div style={swipe.style} className="absolute inset-0">
             {/* уезжающая обложка (смена трека кнопкой) */}
             {turn && (
@@ -625,7 +649,7 @@ function PhonePlayer({ cur }: { cur: Track }) {
           <ArtistLinks artist={cur.artist} onOpen={() => s.setFullPlayer(false)} className="text-sm text-muted" />
         </div>
 
-        <div className="mt-4 w-full">
+        <div data-own-swipe className="mt-4 w-full">
           <PosSeek duration={cur.duration} />
           <div className="mt-1 flex justify-between font-mono text-[11px] text-muted">
             <span>
@@ -689,7 +713,7 @@ function QueueSheet() {
         </IconBtn>
         <div className="min-w-0 flex-1 text-center">
           <div className="label text-ink-muted">{tx('player.queue')}</div>
-          <div className="truncate text-sm font-medium">{queueName || tx('player.allTracks')}</div>
+          <div className="truncate text-sm font-medium">{shown(queueName) || tx('player.allTracks')}</div>
         </div>
         <span className="h-11 w-11" />
       </div>
@@ -856,7 +880,7 @@ function SleepSheet({ onDone }: { onDone: () => void }) {
   return createPortal(
     <div className={cx('fixed inset-0 z-50 flex items-end bg-black/50 transition-opacity duration-200', closing && 'opacity-0')} onClick={close}>
       <div
-        className={cx('sheet-up w-full rounded-t-[28px] bg-card px-5 pt-2', closing ? 'translate-y-full transition-transform duration-200' : drag ? '' : 'transition-transform')}
+        className={cx('sheet-up w-full rounded-t-[28px] bg-card px-5 pt-2 text-fg', closing ? 'translate-y-full transition-transform duration-200' : drag ? '' : 'transition-transform')}
         style={{ paddingBottom: 'max(1.25rem, var(--safe-bottom))', transform: closing ? undefined : `translateY(${drag}px)` }}
         onClick={(e) => e.stopPropagation()}
       >
@@ -1046,7 +1070,7 @@ export function TrackMenu({
         'widget-text z-50 bg-card-2 p-2 text-fg shadow-2xl ring-1 ring-white/5',
         cover
           ? cx('absolute inset-0 flex flex-col overflow-y-auto rounded-[calc(28px*var(--rk,1))]', variant === 'cover' && 'rise')
-          : cx('w-64 rounded-[calc(22px*var(--rk,1))]', anchor ? 'fixed' : 'absolute bottom-full left-0 mb-3 lg:bottom-0 lg:left-auto lg:right-full lg:mr-3 lg:mb-0'),
+          : cx('w-64 rounded-[calc(22px*var(--rk,1))]', anchor ? 'fixed overflow-y-auto' : 'absolute bottom-full left-0 mb-3 lg:bottom-0 lg:left-auto lg:right-full lg:mr-3 lg:mb-0'),
       )}
     >
       {cover && (
@@ -1064,7 +1088,7 @@ export function TrackMenu({
         <>
           <div className="flex shrink-0 items-center gap-2 px-1 pb-1">
             <IconBtn title={tx('common.prev')} onClick={() => setSleepView(false)}>
-              <ChevronLeft size={18} />
+              <ChevronLeft size={18} className="rtl:rotate-180" />
             </IconBtn>
             <span className="flex-1 text-sm font-medium">{tx('sleep.title')}</span>
             {sleepLeft && <span className="pe-3 font-mono text-xs text-red">{sleepLeft}</span>}
@@ -1130,13 +1154,15 @@ const copyId = (id: string) => {
 
 const MENU_H = 400
 
-/** Где показать меню у кнопки: под ней, а если снизу мало места — над ней; правым краем к кнопке */
+/** Где показать меню у кнопки: под ней, а если снизу мало места — над ней. Краем к кнопке со стороны конца строки:
+ *  справа — правым, в арабском (справа налево) — левым, иначе меню уехало бы за экран. Выше, чем есть места, —
+ *  прокручивается внутри, а не обрезается */
 export const menuPosition = (el: HTMLElement): CSSProperties => {
   const r = el.getBoundingClientRect()
-  const right = Math.max(8, window.innerWidth - r.right)
+  const side = document.documentElement.dir === 'rtl' ? { left: Math.max(8, r.left) } : { right: Math.max(8, window.innerWidth - r.right) }
   return r.bottom + MENU_H + 8 > window.innerHeight
-    ? { right, bottom: window.innerHeight - r.top + 6 }
-    : { right, top: r.bottom + 6 }
+    ? { ...side, bottom: window.innerHeight - r.top + 6, maxHeight: r.top - 14 }
+    : { ...side, top: r.bottom + 6, maxHeight: window.innerHeight - r.bottom - 14 }
 }
 
 /** Очередь справа: что играло, что сейчас, что дальше */
@@ -1174,51 +1200,51 @@ const QUEUE_PAGE = 40
 /** Телефон: всё, что в порядке очереди стоит выше играющего (сыграно или было раньше в списке) — тусклым над ним */
 const earlierIds = (st: State) => {
   const ids = playOrder(st)
-  const i = ids.indexOf(st.currentId ?? '')
-  return i > 0 ? ids.slice(0, i).filter((id) => !st.upNext.includes(id)) : []
+  const at = queueAt(st)
+  // играет вставленный «Играть следующим»: очередь стоит на месте at — оно уже сыграно и тоже выше
+  const end = ids.indexOf(at ?? '') + (at !== st.currentId ? 1 : 0)
+  return end > 0 ? ids.slice(0, end).filter((id) => !st.upNext.includes(id) && id !== st.currentId) : []
 }
 
 function QueuePanel({ open, full }: { open: boolean; full?: boolean }) {
-  const s = usePick('tracks', 'history', 'currentId', 'upNext', 'queueName')
+  const s = usePick('tracks', 'currentId', 'upNext', 'queueName')
   const index = useMemo(() => new Map(s.tracks.map((t) => [t.id, t])), [s.tracks])
   const byId = (id: string) => index.get(id)
-  // телефон (окно очереди) — всё сыгранное; в плеере на ПК — последние 5
-  const played = (full ? s.history : s.history.slice(-5)).map(byId).filter((t) => !!t)
   const cur = byId(s.currentId ?? '')
-  // в окне очереди на телефоне — весь список дальше, в плеере на ПК — ближайшие 12
-  // без хвоста «по кругу»: пройденное и пропущенное не всплывает снова в конце «Дальше»
-  const upIds = useStore(useShallow((st) => upcoming(st, full ? 1000 : 12, false)))
+  // весь список дальше, рисуется порциями (limit).
+  // Без хвоста «по кругу»: пройденное и пропущенное не всплывает снова в конце «Дальше»
+  const upIds = useStore(useShallow((st) => upcoming(st, 1000, false)))
   const next = upIds.map(byId).filter((t) => !!t)
   const manual = new Set(s.upNext)
   const nowRef = useRef<HTMLDivElement>(null)
   const boxRef = useRef<HTMLDivElement>(null)
-  // телефон: рисуем «Дальше» порциями — сотни строк сразу тормозили смахивание и нажатие
-  const [limit, setLimit] = useState(QUEUE_PAGE)
+  // «Дальше» порциями — сотни строк сразу тормозили смахивание и нажатие; на ПК панель меньше — начинаем с 30
+  const [limit, setLimit] = useState(full ? QUEUE_PAGE : 30)
   const moreRef = useRef<HTMLDivElement>(null)
-  // выше играющего — последние beforeCap (в «Все треки» их могут быть тысячи); «Ещё» сверху добавляет
-  const [beforeCap, setBeforeCap] = useState(150)
-  const beforeIds = useStore(useShallow((st) => (full ? earlierIds(st).slice(-beforeCap) : [])))
-  const beforeTotal = useStore((st) => (full ? earlierIds(st).length : 0))
+  // Выше играющего — не всё (в «Все треки» их могут быть тысячи), а с закреплённого места: верх окна выбирается при
+  // открытии (150 строк над играющим на телефоне, 30 на ПК) и дальше НЕ двигается. Раньше брали «последние N» — нажал
+  // трек ниже, пройденные добавились снизу, столько же строк ушло сверху, и весь список уезжал. «Ещё» сверху открывает
+  // следующие 300. Панель на ПК пересоздаётся при каждом открытии (key), так что «при открытии» — это начальное значение
+  const [from, setFrom] = useState(() => Math.max(0, earlierIds(useStore.getState()).length - (full ? 150 : 30)))
+  const beforeIds = useStore(useShallow((st) => earlierIds(st).slice(from)))
   const before = beforeIds.map(byId).filter((t) => !!t)
   useEffect(() => {
     const el = moreRef.current
-    if (!full || !el || limit >= next.length) return
+    if (!el || limit >= next.length) return
     const io = new IntersectionObserver((e) => e[0].isIntersecting && setLimit((l) => l + QUEUE_PAGE), { root: boxRef.current, rootMargin: '600px' })
     io.observe(el)
     return () => io.disconnect()
-  }, [full, limit, next.length])
+  }, [limit, next.length])
 
-  // «Сейчас играет» держим посередине: сверху сыгранное, снизу — что дальше. Крутим только саму панель
-  // (scrollIntoView дёрнул бы и весь плеер) и только открытую
-  // Телефон: только при открытии окна. Нажали трек — список стоит на месте: пройденное просто сереет над ним,
-  // строки не сдвигаются (сыгранных становится больше ровно на столько, на сколько меньше «Дальше»)
-  const centerOn = full ? '' : s.currentId
+  // «Сейчас играет» ставим посередине — только при открытии. Крутим только саму панель (scrollIntoView дёрнул бы
+  // и весь плеер). Нажали трек — список стоит на месте: пройденное просто сереет над ним, строки не сдвигаются
+  // (выше играющего становится больше ровно на столько, на сколько меньше «Дальше»)
   useEffect(() => {
     const box = boxRef.current
     const now = nowRef.current
     if (!open || !box || !now) return
-    box.scrollTo({ top: now.offsetTop - box.clientHeight / 2 + now.clientHeight / 2, behavior: full ? 'auto' : 'smooth' })
-  }, [centerOn, open])
+    box.scrollTo({ top: now.offsetTop - box.clientHeight / 2 + now.clientHeight / 2, behavior: 'auto' })
+  }, [open])
 
   // строки въезжают лесенкой: каждая чуть позже предыдущей
   let n = 0
@@ -1229,9 +1255,9 @@ function QueuePanel({ open, full }: { open: boolean; full?: boolean }) {
   if (full)
     return (
       <div ref={boxRef} className="relative h-full w-full overflow-y-auto pb-6 [overflow-anchor:none]">
-        {beforeTotal > before.length && (
-          <button onClick={() => setBeforeCap((c) => c + 300)} className="w-full py-3 text-sm text-ink-muted">
-            {tx('common.more')} · {beforeTotal - before.length}
+        {from > 0 && (
+          <button onClick={() => setFrom((x) => Math.max(0, x - 300))} className="w-full py-3 text-sm text-ink-muted">
+            {tx('common.more')} · {from}
           </button>
         )}
         {/* тусклый трек — нажал, и очередь идёт с него: всё ниже снова обычное */}
@@ -1249,32 +1275,50 @@ function QueuePanel({ open, full }: { open: boolean; full?: boolean }) {
       </div>
     )
 
+  // ПК: все строки — один плоский массив с ключом id. Нажал трек в «Дальше» — строка переезжает наверх, а не
+  // создаётся заново (отдельные .map() — разные места у React, строка пересоздалась бы и rise проигрался ещё раз)
+  const rows: ReactNode[] = []
+  if (from > 0)
+    rows.push(
+      <button key="~more" onClick={() => setFrom((x) => Math.max(0, x - 300))} className="w-full py-2 text-sm text-muted hover:text-fg">
+        {tx('common.more')} · {from}
+      </button>,
+    )
+  // тусклый трек — нажал, и очередь идёт с него
+  for (const t of before) rows.push(<QueueRow key={t.id} t={t} fade={0.45} style={delay()} />)
+  rows.push(
+    <div key="~now" ref={nowRef} className="rise mt-4 mb-2" style={delay()}>
+      <div className="text-sm text-muted">{tx('player.nowPlaying')}</div>
+      <div className="truncate text-2xl font-medium">{shown(s.queueName) || tx('player.allTracks')}</div>
+    </div>,
+  )
+  if (cur) rows.push(<QueueRow key={cur.id} t={cur} current style={delay()} />)
+  rows.push(
+    <div key="~next" className="rise mt-5 mb-2 text-sm text-muted" style={delay()}>
+      {tx('player.upNext')}
+    </div>,
+  )
+  if (!next.length)
+    rows.push(
+      <div key="~empty" className="py-4 text-sm text-muted">
+        {tx('player.nothingNext')}
+      </div>,
+    )
+  // строка из «Дальше» пропускает всё до себя (jumpTo) — пропущенное сереет выше, ничего не пропадает
+  for (const t of next.slice(0, limit))
+    rows.push(<QueueRow key={t.id} t={t} ahead tag={manual.has(t.id) ? tx('player.queuedTag') : undefined} style={delay()} />)
+  if (limit < next.length) rows.push(<div key="~tail" ref={moreRef} className="h-10" />)
+
   return (
     <div
       ref={boxRef}
       className={cx(
-        'relative w-full max-w-xl self-center overflow-y-auto pe-1 [mask-image:linear-gradient(to_bottom,transparent,black_48px,black_calc(100%-48px),transparent)]',
+        'relative w-full max-w-xl self-center overflow-y-auto pe-1 [overflow-anchor:none] [mask-image:linear-gradient(to_bottom,transparent,black_48px,black_calc(100%-48px),transparent)]',
         'max-h-[45vh] lg:max-h-[78vh]',
       )}
     >
-      <div className="py-10">
-        {/* сыгранное: чем раньше играло, тем бледнее */}
-        {played.map((t, i) => (
-          <QueueRow key={`${t.id}-${i}`} t={t} fade={0.3 + (0.45 * (i + 1)) / played.length} style={delay()} />
-        ))}
-
-        <div ref={nowRef} className="rise mt-4 mb-2" style={delay()}>
-          <div className="text-sm text-muted">{tx('player.nowPlaying')}</div>
-          <div className="truncate text-2xl font-medium">{s.queueName || tx('player.allTracks')}</div>
-        </div>
-        {cur && <QueueRow t={cur} current style={delay()} />}
-
-        <div className="rise mt-5 mb-2 text-sm text-muted" style={delay()}>
-          {tx('player.upNext')}
-        </div>
-        {next.length === 0 && <div className="py-4 text-sm text-muted">{tx('player.nothingNext')}</div>}
-        {next.map((t) => <QueueRow key={t.id} t={t} tag={manual.has(t.id) ? tx('player.queuedTag') : undefined} style={delay()} />)}
-      </div>
+      {/* как на телефоне: очередь одним списком в своём порядке — выше играющего тусклое, ниже обычное */}
+      <div className="py-10">{rows}</div>
     </div>
   )
 }
@@ -1457,19 +1501,20 @@ function PhoneQueueRowView({ t, current, fade, tag, handle, ahead }: { t: Track;
   return (
     <div
       onClick={() => {
-        if (current) return
         const st = useStore.getState()
+        // играющий — пауза или снова играть
+        if (current) return st.toggle()
         if (ahead) st.jumpTo(t.id)
         else st.play(t.id, st.queue, st.queueName)
       }}
       style={fade ? { opacity: fade } : undefined}
-      className={cx('row-lazy flex cursor-pointer items-center gap-3.5 px-4 py-2 transition-colors active:bg-card-2', current && 'bg-card-2')}
+      className={cx('row-lazy flex cursor-pointer items-center gap-3.5 px-4 py-2 transition-[background-color,transform] duration-150 active:scale-[.97] active:bg-card-2', current && 'bg-card-2')}
     >
       <div className="relative shrink-0">
         <Cover seed={t.album} src={trackCover(t, covers)} className="h-14 w-14" rounded="rounded-lg" />
         {current && (
-          <span className="absolute inset-0 grid place-items-center rounded-lg bg-black/30">
-            <span className={cx('h-3 w-3 rounded-full bg-red', playing && 'blink')} />
+          <span className="fade-in absolute inset-0 grid place-items-center rounded-lg bg-black/30">
+            <span key={String(playing)} className="pop grid"><span className={cx('h-3 w-3 rounded-full bg-red', playing && 'blink')} /></span>
           </span>
         )}
       </div>
@@ -1491,22 +1536,31 @@ function PhoneQueueRowView({ t, current, fade, tag, handle, ahead }: { t: Track;
   )
 }
 
-function QueueRow({ t, current, fade, tag, style }: { t: Track; current?: boolean; fade?: number; tag?: string; style?: CSSProperties }) {
-  const s = usePick('play', 'queue', 'queueName', 'covers', 'playing', 'toggleLike')
+/** ahead — строка из «Дальше»: нажатие пропускает всё до неё (jumpTo); тусклая сверху — играть с неё, очередь идёт дальше */
+function QueueRow({ t, current, fade, tag, style, ahead }: { t: Track; current?: boolean; fade?: number; tag?: string; style?: CSSProperties; ahead?: boolean }) {
+  // как PhoneQueueRowView: очередь и её название читаем в момент нажатия — их смена не перерисовывает все строки
+  const covers = useStore((st) => st.covers)
+  const playing = useStore((st) => (current ? st.playing : false))
   return (
-    // rise — въезд при открытии очереди; бледность сыгранного — на внутреннем слое, чтобы не спорить с анимацией
+    // rise — въезд при открытии очереди; бледность — на внутреннем слое, чтобы не спорить с анимацией
     <div className="rise" style={style}>
     <div
-      onClick={() => !current && s.play(t.id, s.queue, s.queueName)}
+      onClick={() => {
+        const st = useStore.getState()
+        // играющий — пауза или снова играть
+        if (current) return st.toggle()
+        if (ahead) st.jumpTo(t.id)
+        else st.play(t.id, st.queue, st.queueName)
+      }}
       style={fade ? { opacity: fade } : undefined}
       className="group flex cursor-pointer items-center gap-3 rounded-2xl px-2 py-2 transition-[background-color,opacity,transform] hover:bg-card-2 hover:!opacity-100 active:scale-[.98]"
     >
       <div className="relative shrink-0">
-        <Cover seed={t.album} src={trackCover(t, s.covers)} className="h-11 w-11" rounded="rounded-xl" />
+        <Cover seed={t.album} src={trackCover(t, covers)} className="h-11 w-11" rounded="rounded-xl" />
         {/* играющий трек — красная точка прямо на обложке */}
         {current && (
           <span className="absolute inset-0 grid place-items-center rounded-xl bg-black/35">
-            <span className={cx('h-3 w-3 rounded-full bg-red', s.playing && 'blink')} />
+            <span key={String(playing)} className="pop grid"><span className={cx('h-3 w-3 rounded-full bg-red', playing && 'blink')} /></span>
           </span>
         )}
       </div>
@@ -1515,14 +1569,17 @@ function QueueRow({ t, current, fade, tag, style }: { t: Track; current?: boolea
         <div className="truncate text-xs text-muted">{t.artist}</div>
       </div>
       {tag && <span className="label text-muted">{tag}</span>}
-      <IconBtn
-        title={tx('common.like')}
-        active={t.liked}
-        onClick={() => s.toggleLike(t.id)}
-        className={cx(!t.liked && 'text-muted')}
-      >
-        <Heart size={16} strokeWidth={1.6} fill={t.liked ? 'currentColor' : 'none'} />
-      </IconBtn>
+      {/* лайк не всплывает до строки — иначе он же переключал бы трек */}
+      <span onClick={(e) => e.stopPropagation()}>
+        <IconBtn
+          title={tx('common.like')}
+          active={t.liked}
+          onClick={() => useStore.getState().toggleLike(t.id)}
+          className={cx(!t.liked && 'text-muted')}
+        >
+          <Heart size={16} strokeWidth={1.6} fill={t.liked ? 'currentColor' : 'none'} />
+        </IconBtn>
+      </span>
       <span className="w-10 text-end font-mono text-xs text-muted">{fmtTime(t.duration)}</span>
     </div>
     </div>
@@ -1872,7 +1929,7 @@ function ArtistRenameForm({ names }: { names: string[] }) {
                 }}
                 className={cx(
                   'rounded-full border px-4 py-2 text-xs transition-colors',
-                  n === from ? 'border-sel-page bg-sel-page text-on-sel-page' : 'border-ink/20 text-ink-muted hover:border-ink/50 hover:text-ink',
+                  n === from ? 'border-sel bg-sel text-on-sel' : 'border-fg/20 text-muted hover:border-fg/50 hover:text-fg',
                 )}
               >
                 {n}

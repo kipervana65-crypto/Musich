@@ -9,6 +9,7 @@ import { LIKED_ID, usePick, useStore } from '../store'
 import { Cover, cx, DotLine, DotNum } from '../components/ui'
 import { ScanBanner } from '../components/ScanBanner'
 import { AppFooter } from '../components/AppFooter'
+import { UpdateBanner } from '../components/UpdateBanner'
 
 const MB = 1024 * 1024
 
@@ -19,6 +20,7 @@ export function Home() {
   if (!isHost)
     return (
       <div className="grid grid-cols-2 gap-3">
+        <UpdateBanner closable className="col-span-2" />
         <ScanBanner className="col-span-2" />
         <Counter />
         <SyncWidget />
@@ -30,6 +32,7 @@ export function Home() {
     )
   return (
     <div className="grid grid-cols-2 gap-3 lg:grid-cols-4 2xl:grid-cols-6">
+      <UpdateBanner closable className="col-span-2 lg:col-span-4 2xl:col-span-6" />
       <ScanBanner className="col-span-2 lg:col-span-4 2xl:col-span-6" />
       <Clock />
       <Counter />

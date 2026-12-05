@@ -241,6 +241,8 @@ body {
 /* «пружинка»: значок кнопки после нажатия/смены состояния */
 @keyframes pop { 0% { transform: scale(.55); opacity: .3; } 60% { transform: scale(1.15); opacity: 1; } 100% { transform: scale(1); } }
 .pop { animation: pop .32s cubic-bezier(.2,.9,.3,1.3); }
+@keyframes fade-in { from { opacity: 0; } to { opacity: 1; } }
+.fade-in { animation: fade-in .25s ease-out; }
 /* въезд снизу: строки очереди при открытии */
 @keyframes rise { from { opacity: 0; transform: translateY(12px); } }
 .rise { animation: rise .45s cubic-bezier(.2,.8,.2,1) both; }
@@ -263,7 +265,7 @@ body {
 
 /* кому движение мешает (настройка системы) — без анимаций */
 /* «Анимации» выключены в настройках — как системное «уменьшить движение», только для MUSICH */
-:root[data-motion='off'] .card-in-next, :root[data-motion='off'] .card-in-prev, :root[data-motion='off'] .card-out-next, :root[data-motion='off'] .card-out-prev, :root[data-motion='off'] .cover-in-next, :root[data-motion='off'] .cover-in-prev, :root[data-motion='off'] .cover-out-next, :root[data-motion='off'] .cover-out-prev, :root[data-motion='off'] .pop, :root[data-motion='off'] .rise, :root[data-motion='off'] .view-in, :root[data-motion='off'] .full-player, :root[data-motion='off'] .full-player-out { animation: none; }
+:root[data-motion='off'] .card-in-next, :root[data-motion='off'] .card-in-prev, :root[data-motion='off'] .card-out-next, :root[data-motion='off'] .card-out-prev, :root[data-motion='off'] .cover-in-next, :root[data-motion='off'] .cover-in-prev, :root[data-motion='off'] .cover-out-next, :root[data-motion='off'] .cover-out-prev, :root[data-motion='off'] .pop, :root[data-motion='off'] .fade-in, :root[data-motion='off'] .rise, :root[data-motion='off'] .view-in, :root[data-motion='off'] .full-player, :root[data-motion='off'] .full-player-out { animation: none; }
 :root[data-motion='off'] *, :root[data-motion='off'] *::before, :root[data-motion='off'] *::after {
   animation-duration: 1ms !important;
   animation-iteration-count: 1 !important;

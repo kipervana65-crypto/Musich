@@ -1,4 +1,6 @@
 import { ArrowLeft, FolderInput, Heart, Check, ChevronDown, GripVertical, Trash2, Play, CircleHelp, ChevronRight, DatabaseBackup, Eye, EyeOff, History, Library, Music2, Palette, PanelsTopLeft, RefreshCw, Server as ServerIcon, HardDrive, Smartphone, CornerLeftUp, Folder, FolderPlus, Moon, Pencil, Pipette, Plus, Sun, User, Users, X } from 'lucide-react'
+import { UpdateBanner } from '../components/UpdateBanner'
+import { appCheckOn, appKind, setAppCheck } from '../lib/updates'
 import { createContext, useContext, useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { Modal } from '../components/Dialogs'
 import { useDropdown } from '../components/CollectionControls'
@@ -8,6 +10,7 @@ import { ExportDialog } from '../components/ExportDialog'
 import { cx, IconBtn, Toggle, DotLine } from '../components/ui'
 import { fmtAgo, fmtSize, LANGS, t, tn, type Key } from '../i18n'
 import { Avatar } from '../components/Avatar'
+import { ScrobbleIcon } from '../components/BrandIcons'
 import { isHost } from '../mode'
 import { NAV_CHOICES, SIDE_CHOICES } from '../components/Nav'
 import type { NavId, SideId } from '../store'
@@ -292,9 +295,11 @@ function PopupRow({
   wide,
   apply = true,
   focus,
+  icon,
   children,
 }: {
   focus?: LookFocus
+  icon?: ReactNode // значок слева от названия — у сервисов прослушиваний, как плитки «Интеграций»
   title: string
   hint?: string
   value: ReactNode
@@ -306,6 +311,7 @@ function PopupRow({
   return (
     <>
       <button onClick={() => setOpen(true)} className="group flex w-full items-center gap-3 border-b border-line py-4 text-start last:border-0">
+        {icon}
         <span className="min-w-0 flex-1">
           <span className="block text-[15px]">{title}</span>
           {hint && <span className="block text-xs text-muted">{hint}</span>}
@@ -533,7 +539,7 @@ function ColorChoice({ value, options, pick, onChange }: {
           key={o.id ?? 'theme'}
           onClick={() => onChange(o.id)}
           className={cx(
-            'flex items-center gap-1.5 rounded-full py-1 pr-3 pl-1 text-xs transition-colors',
+            'flex items-center gap-1.5 rounded-full py-1 pe-3 ps-1 text-xs transition-colors',
             value === o.id ? 'bg-card-3 text-fg ring-1 ring-fg' : 'bg-card-3 text-muted hover:text-fg',
           )}
         >
@@ -613,7 +619,7 @@ function AccentPicker() {
   )
   return (
     <div dir="ltr" className="flex flex-wrap items-center justify-end gap-2">
-      <button onClick={() => setAccent(null)} title={t('set.accentAuto')} className="flex items-center gap-1.5 rounded-full bg-card-3 py-0.5 pr-3 pl-0.5 text-xs text-muted hover:text-fg">
+      <button onClick={() => setAccent(null)} title={t('set.accentAuto')} className="flex items-center gap-1.5 rounded-full bg-card-3 py-0.5 pe-3 ps-0.5 text-xs text-muted hover:text-fg">
         {dot(ownAccent, accent === null)}
         {t('set.accentAuto')}
       </button>
@@ -712,6 +718,9 @@ type EditChoice = 'overlay' | 'tags' | 'tagsName'
 /** Хост: как сервер обращается с файлами — имена, номера, артисты, скан, корзина. Всё хранится на сервере */
 function LibrarySettings() {
   const { prefs, setPrefs, settings, setSetting } = usePick('prefs', 'setPrefs', 'settings', 'setSetting')
+  // слежение за папками, пересканирование и проверку обновлений сервер меняет только владельцу — другим не показываем
+  // (переключатель молча откатывался бы)
+  const owner = useStore((st) => st.me?.role === 'owner')
   const [trash, setTrash] = useState<TrashItem[] | null>(null)
   const [trashOpen, setTrashOpen] = useState(false)
   useEffect(() => {
@@ -735,7 +744,7 @@ function LibrarySettings() {
     <Group title={t('set.library')}>
       {/* что правка делает с файлом: теги и картинки — отдельно, в окне */}
       <SaveEditsRow />
-      <UpdateCheckRow />
+      {owner && <UpdateCheckRow />}
       <LanRow />
       <Row title={t('set.autoNumber')} hint={t('set.autoNumberHint')}>
         <Toggle on={prefs.autoNumber} onChange={(v) => void setPrefs({ autoNumber: v })} />
@@ -751,10 +760,12 @@ function LibrarySettings() {
           {sep('amp', '&')}
         </div>
       </Row>
-      <Row title={t('set.watch')} hint={t('set.watchHint')}>
-        <Toggle on={prefs.watch} onChange={(v) => void setPrefs({ watch: v })} />
-      </Row>
-      <Row title={t('set.rescan')} hint={t('set.rescanHint')}>
+      {owner && (
+        <Row title={t('set.watch')} hint={t('set.watchHint')}>
+          <Toggle on={prefs.watch} onChange={(v) => void setPrefs({ watch: v })} />
+        </Row>
+      )}
+      {owner && <Row title={t('set.rescan')} hint={t('set.rescanHint')}>
         <Segmented
           value={prefs.rescanMinutes}
           onChange={(v) => void setPrefs({ rescanMinutes: v })}
@@ -766,7 +777,7 @@ function LibrarySettings() {
             { id: 0, label: t('set.off') },
           ]}
         />
-      </Row>
+      </Row>}
       <Row title={t('set.askDel')} hint={t('set.askDelHostHint')}>
         <Toggle on={settings.askOnDelete} onChange={(v) => setSetting('askOnDelete', v)} />
       </Row>
@@ -1402,6 +1413,10 @@ function PhoneSection() {
     <div className="flex flex-col gap-3">
       <SaverSettings />
       <PinSettings />
+      {/* своя проверка новой версии приложения: сервер знает только о себе */}
+      <Group title={t('upd.section')}>
+        <AppUpdateCheckRow />
+      </Group>
     </div>
   )
 }
@@ -1589,7 +1604,14 @@ const SECTIONS = [
  * Выбор не запоминается: ушёл из настроек — в следующий раз снова чистый список
  */
 export function Settings() {
-  const [open, setOpen] = useState<(typeof SECTIONS)[number]['id'] | null>(null)
+  // открытый раздел — в сторе: системная «Назад» на телефоне закрывает его раньше, чем уводит из настроек
+  const open = useStore((s) => s.settingsSection) as (typeof SECTIONS)[number]['id'] | null
+  const setOpen = useStore((s) => s.setSettingsSection)
+  // вход и выход из настроек — снова чистый список разделов
+  useEffect(() => {
+    setOpen(null)
+    return () => setOpen(null)
+  }, [setOpen])
   const bodyRef = useRef<HTMLDivElement>(null)
   const navRef = useRef<HTMLDivElement>(null)
   const isOwner = useStore(selectIsOwner)
@@ -1634,6 +1656,10 @@ export function Settings() {
   return (
     <div className="@container">
       <PageTitle>{t('nav.settings')}</PageTitle>
+      {/* вышла новая версия — та же плашка, что на «Главной» */}
+      <div className="mb-3 flex flex-col gap-3 empty:hidden">
+        <UpdateBanner />
+      </div>
       {/* две колонки — когда самой странице хватает места (а не окну: рядом ещё боковое меню) */}
       <div className="grid items-start gap-3 @4xl:grid-cols-[minmax(0,24rem)_minmax(0,1fr)]">
         <div ref={navRef} className="flex min-w-0 flex-col gap-3 @4xl:sticky @4xl:top-4">
@@ -2217,10 +2243,10 @@ export function ScrobbleRows({ inPage, bare }: { inPage?: boolean; bare?: boolea
     <>
       {/* отдельной подпиской в «Истории» — иначе строки терялись среди настроек истории */}
       {!bare && <div className={cx('label pb-1 text-muted', inPage ? 'pt-3' : 'border-t border-line pt-5')}>{t('scr.section')}</div>}
-      <PopupRow title="ListenBrainz" value={value(st.listenbrainz)} apply={false}>
+      <PopupRow title="ListenBrainz" icon={<ScrobbleIcon id="listenbrainz" size={36} />} value={value(st.listenbrainz)} apply={false}>
         {(close) => <ScrobbleBody service="listenbrainz" st={st} onChange={setSt} onDone={close} />}
       </PopupRow>
-      <PopupRow title="Last.fm" value={value(st.lastfm)} apply={false}>
+      <PopupRow title="Last.fm" icon={<ScrobbleIcon id="lastfm" size={36} />} value={value(st.lastfm)} apply={false}>
         {(close) => <ScrobbleBody service="lastfm" st={st} onChange={setSt} onDone={close} />}
       </PopupRow>
     </>
@@ -2523,6 +2549,23 @@ function ServerCard({ online, onChange }: { online: boolean; onChange: () => voi
         </button>
       </div>
     </div>
+  )
+}
+
+/** Телефон и ПК: своя проверка новой версии приложения (сервер проверяет только себя) */
+function AppUpdateCheckRow() {
+  const [on, setOn] = useState(appCheckOn)
+  if (!appKind) return null
+  return (
+    <Row title={t('upd.appCheck')} hint={t('upd.appCheckHint')}>
+      <Toggle
+        on={on}
+        onChange={(v) => {
+          setAppCheck(v)
+          setOn(v)
+        }}
+      />
+    </Row>
   )
 }
 

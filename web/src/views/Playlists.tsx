@@ -1,4 +1,4 @@
-import { ArrowLeft, CalendarPlus, FileInput, HardDriveDownload, Heart, History as HistoryIcon, ListMusic, Play, Plus, Settings2, Sparkles, Trash, X } from 'lucide-react'
+import { ArrowLeft, CalendarPlus, Search, FileInput, HardDriveDownload, Heart, History as HistoryIcon, ListMusic, Plus, Settings2, Sparkles, Trash, X } from 'lucide-react'
 import { useEffect, useRef, useState, type DragEvent } from 'react'
 import { getLang, t as tx, tn } from '../i18n'
 import { isOnDevice } from '../lib/format'
@@ -12,6 +12,7 @@ import { ScopeSettings } from '../components/ScopeSettings'
 import { SharePlaylistButton, SharedWithMe } from '../components/SharedPlaylists'
 import { HeaderBack } from './Library'
 import { gridClass, type ViewState } from '../components/CollectionControls'
+import { ListPlayButton } from '../components/ListPlayButton'
 
 /** Импорт .m3u: ищем записи в библиотеке и открываем «Новый плейлист» с найденным и именем файла */
 function ImportTile() {
@@ -263,6 +264,7 @@ export function PlaylistPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [needPlays])
   const [gear, setGear] = useState(false)
+  const [query, setQuery] = useState('') // поиск внутри плейлиста
 
   if (!p) {
     return <div className="py-20 text-center text-sm text-ink-muted">{tx('pl.notFound')}</div>
@@ -270,7 +272,10 @@ export function PlaylistPage() {
 
   // Треки в порядке плейлиста
   const list = p.trackIds.map((id) => s.tracks.find((t) => t.id === id)).filter((t) => !!t)
-  const ids = list.map((t) => t.id)
+  // поиск по названию, исполнителю и альбому; ничего не нашлось — пусто, весь плейлист возвращает крестик в поле
+  const q = query.trim().toLowerCase()
+  const shown = q ? list.filter((t) => [t.title, t.artist, t.album].some((x) => x?.toLowerCase().includes(q))) : list
+  const shownIds = shown.map((t) => t.id)
   const total = list.reduce((a, t) => a + t.duration, 0)
   const back = () => {
     s.setView('albums')
@@ -308,13 +313,6 @@ export function PlaylistPage() {
               {!p.system && ` · ${tx('pl.updated', { date: new Date(p.updatedAt).toLocaleDateString(getLang()) })}`}
             </div>
             <div className="mt-3 flex items-center gap-1">
-              <button
-                disabled={!list.length}
-                onClick={() => s.play(ids[0], ids, p.name)}
-                className="mr-2 flex items-center gap-2 rounded-full bg-sel px-5 py-2 text-sm text-on-sel disabled:opacity-40"
-              >
-                <Play size={14} fill="currentColor" /> {tx('pl.listen')}
-              </button>
               {!p.system && <SharePlaylistButton pid={p.id} />}
               {!p.system && (
                 <IconBtn title={tx('pl.delete')} onClick={() => s.askDeletePlaylist(p.id)}>
@@ -327,6 +325,29 @@ export function PlaylistPage() {
 
 
       </div>
+
+      {/* как в «Треках»: слева «Играть» (то, что на экране, в том же порядке), справа поиск по плейлисту; липнут к верху */}
+      {list.length > 0 && (
+        <div className="sticky top-0 z-20 mb-2 flex items-center gap-2">
+          <ListPlayButton ids={shownIds} onPlay={() => shownIds[0] && s.play(shownIds[0], shownIds, p.name)} />
+          <div className="widget flex min-w-0 flex-1 items-center rounded-[calc(28px*var(--rk,1))] p-2">
+            <label className="flex h-11 min-w-0 flex-1 items-center gap-2 overflow-hidden rounded-full border border-ink/20 px-4">
+              <Search size={16} strokeWidth={1.8} className="shrink-0 text-muted" />
+              <input
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                placeholder={tx('lib.search')}
+                className="w-full min-w-0 flex-1 bg-transparent text-sm outline-none placeholder:text-muted"
+              />
+              {query && (
+                <button onClick={() => setQuery('')} title={tx('common.clear')} className="shrink-0 text-muted hover:text-fg">
+                  <X size={15} />
+                </button>
+              )}
+            </label>
+          </div>
+        </div>
+      )}
 
       <SelectionBar />
 
@@ -346,16 +367,18 @@ export function PlaylistPage() {
               {tx('pl.toTracks')}
             </button>
           </div>
+        ) : shown.length === 0 ? (
+          <p className="py-12 text-center text-sm text-muted">{tx('col.nothing')}</p>
         ) : (
-          list.map((t, i) => (
+          shown.map((t, i) => (
             <TrackRow
               key={t.id}
               t={t}
               i={i}
-              queue={ids}
+              queue={shownIds}
               source={p.name}
-              // в «Избранном» порядок — по времени лайка, двигать нечего
-              reorder={p.system ? undefined : (from, to) => s.movePlaylistTrack(p.id, p.trackIds.indexOf(list[from].id), p.trackIds.indexOf(list[to].id))}
+              // в «Избранном» порядок — по времени лайка, двигать нечего; во время поиска — тоже (видна только часть)
+              reorder={p.system || q ? undefined : (from, to) => s.movePlaylistTrack(p.id, p.trackIds.indexOf(list[from].id), p.trackIds.indexOf(list[to].id))}
               extra={
                 p.smart ? undefined : (
                   <IconBtn title={p.system ? tx('pl.unlike') : tx('pl.remove')} onClick={() => s.removeFromPlaylist(p.id, t.id)}>

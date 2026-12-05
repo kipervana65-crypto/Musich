@@ -1,5 +1,5 @@
 import { ArrowLeft, Check, ListFilter, ListPlus, Play, RefreshCw } from 'lucide-react'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { PhoneSheet } from '../components/CollectionControls'
 import { Logo, SERVICES } from '../components/Integrations'
 import { TrackRow } from '../components/TrackRow'
@@ -22,13 +22,32 @@ const SHOW: { id: Show; label: Key }[] = [
  * их можно играть; чего нет — бледными строками с обложкой сервиса в том же порядке. Можно оставить только то или другое
  */
 export function RemoteListPage() {
-  const { remote, remoteList, tracks, play, syncRemote, toast, setView, setAlbumsTab } = usePick('remote', 'remoteList', 'tracks', 'play', 'syncRemote', 'toast', 'setView', 'setAlbumsTab')
+  const { remote, remoteList, tracks, play, syncRemote, toast, setView, setAlbumsTab, loadRemote } = usePick('remote', 'remoteList', 'tracks', 'play', 'syncRemote', 'toast', 'setView', 'setAlbumsTab', 'loadRemote')
   const [show, setShow] = useState<Show>('all')
   const [filterOpen, setFilterOpen] = useState(false)
   const [busy, setBusy] = useState(false)
   const entry = remote.find((r) => r.service === remoteList?.service)
   const svc = SERVICES.find((s) => s.id === remoteList?.service)
-  if (!remoteList || !entry || !svc) return null
+  // данные сервисов ещё не пришли (только что запустились) — догружаем; раньше здесь был пустой экран
+  const missing = !!remoteList && !entry
+  useEffect(() => {
+    if (missing) void loadRemote()
+  }, [missing, loadRemote])
+  const back = () => {
+    setView('albums')
+    setAlbumsTab('remote')
+  }
+  if (!remoteList || !entry || !svc)
+    return (
+      <div className="flex flex-col items-center gap-4 py-20 text-center">
+        <HeaderBack label={t('nav.integrations')} onBack={back} />
+        <RefreshCw size={22} className="animate-spin text-muted" />
+        <span className="text-sm text-muted">{t('common.loading')}</span>
+        <button onClick={back} className="rounded-full bg-card-3 px-5 py-2.5 text-sm">
+          {t('nav.integrations')}
+        </button>
+      </div>
+    )
 
   const name = remoteList.list || t('int.liked')
   const items = entry.data.tracks.filter((x) => (remoteList.list ? x.lists.includes(remoteList.list) : x.liked))
@@ -48,10 +67,6 @@ export function RemoteListPage() {
     }
   }
 
-  const back = () => {
-    setView('albums')
-    setAlbumsTab('remote')
-  }
   const count = (id: Show) => (id === 'all' ? items.length : id === 'have' ? queue.length : items.length - queue.length)
   const round = 'grid h-11 w-11 shrink-0 place-items-center rounded-full border border-ink/20 text-ink-muted transition-colors hover:border-ink/50 disabled:opacity-40'
 

@@ -6,6 +6,8 @@ import { t, type Key } from '../i18n'
 import { isHost } from '../mode'
 import type { FoundServer } from '../lib/discovery'
 import { getApiBase } from '../lib/api'
+import { Avatar } from '../components/Avatar'
+import { enterAccount, loginHint, parkStray, savedAccounts } from '../lib/accounts'
 import { LOGIN_RE, MIN_PASSWORD, usePick, useStore, type AuthForm, type AuthMode, type ServerCheck } from '../store'
 
 const input = 'w-full rounded-2xl bg-card-3 px-4 py-3 text-[15px] outline-none placeholder:text-muted focus:ring-1 focus:ring-fg'
@@ -53,7 +55,8 @@ const creates = (mode: AuthMode) => mode === 'setup' || mode === 'register'
 
 /** Поля входа: логин, имя, пароль, повтор — что нужно для режима. Подсказка и «можно отправлять» считаются здесь же */
 function useAuthFields(mode: AuthMode) {
-  const [login, setLogin] = useState('')
+  // нажали аватарку на стартовом экране — логин уже известен, остаётся пароль
+  const [login, setLogin] = useState(() => (isHost ? '' : loginHint()))
   const [name, setName] = useState('')
   const [password, setPassword] = useState('')
   const [repeat, setRepeat] = useState('')
@@ -375,10 +378,57 @@ export function ConnectScreen() {
  * «Начать без сервера» — на всех первых экранах телефона (подключение, вход, «сервер не отвечает»): сервер мог
  * остаться от прошлой установки или быть недоступен, а пользоваться приложением можно и без него
  */
+/**
+ * Аккаунты, из которых выходили на этом телефоне: аватарка и имя. Нажал — его библиотека и скачанное возвращаются,
+ * приложение перезапускается: аккаунт сервера — на вход с его логином (остаётся пароль), профиль без сервера — сразу внутри
+ */
+function SavedAccounts() {
+  const [list] = useState(savedAccounts)
+  const [busy, setBusy] = useState('')
+  // нажал аватарку, а потом «назад» к выбору — записи того аккаунта убираем обратно, чтобы не смешались с новым входом
+  useEffect(() => {
+    void parkStray()
+  }, [])
+  if (!list.length) return null
+  return (
+    <div className="widget flex flex-col gap-3 p-5">
+      <span className="label text-center text-muted">{t('accs.title')}</span>
+      {/* по центру; аватарок больше, чем влезает, — листаются вбок (w-max + mx-auto: при прокрутке левые не обрезаются) */}
+      <div className="-mx-1 overflow-x-auto px-1 pb-1">
+        <div className="mx-auto flex w-max gap-4">
+        {list.map((a) => (
+          <button
+            key={a.id}
+            disabled={!!busy}
+            onClick={async () => {
+              setBusy(a.id)
+              await enterAccount(a.id)
+              location.reload()
+            }}
+            className={cx('flex w-20 shrink-0 flex-col items-center gap-1.5 text-center transition-transform active:scale-95', busy && busy !== a.id && 'opacity-40')}
+          >
+            <span className={cx('rounded-full', busy === a.id && 'animate-pulse')}>
+              <Avatar name={a.name || a.login || '?'} src={a.avatar} size={64} />
+            </span>
+            <span className="w-full truncate text-xs">{a.name || a.login}</span>
+            <span className="w-full truncate text-[10px] text-muted">{a.kind === 'local' ? t('accs.local') : (a.server ?? '').replace(/^https?:\/\//, '')}</span>
+          </button>
+        ))}
+        </div>
+      </div>
+    </div>
+  )
+}
+
 export function SoloStart() {
   const { binding, openProfileSetup } = usePick('binding', 'openProfileSetup')
   if (isHost || binding) return null
+  // профиль без сервера уже был и запомнен — возвращаются в него аватаркой: второй «Начать без сервера» затёр бы его
+  const hasLocal = savedAccounts().some((a) => a.kind === 'local')
   return (
+    <>
+    <SavedAccounts />
+    {!hasLocal && (
     <button onClick={openProfileSetup} className="widget flex items-center gap-4 p-5 text-start transition-transform active:scale-[.98]">
       <span className="grid h-11 w-11 shrink-0 place-items-center rounded-full bg-sel text-on-sel">
         <Smartphone size={20} />
@@ -389,6 +439,8 @@ export function SoloStart() {
       </span>
       <ArrowRight size={16} className="shrink-0 rtl:rotate-180" />
     </button>
+    )}
+    </>
   )
 }
 

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { after, before, describe, test } from 'node:test'
-import { startServer, type TestServer } from './helpers.ts'
+import { addUser, startServer, type TestServer } from './helpers.ts'
 
 // Дома — напрямую, вне дома — по домену: откуда сервер берёт свои домашние адреса для /api/health
 describe('адрес в домашней сети', () => {
@@ -32,6 +32,15 @@ describe('адрес в домашней сети', () => {
     assert.equal(await pub(), null)
     await s.app.inject({ url: '/api/health', headers: { host: 'music.example.com', 'x-forwarded-for': '1.2.3.4', 'x-forwarded-proto': 'https' } })
     assert.equal(await pub(), 'https://music.example.com')
+  })
+
+  test('адреса запоминаются только по запросам владельца: другой вошедший свой домен не подсунет', async () => {
+    const pub = async () => ((await s.rawInject('/api/health')).json() as { public: string | null }).public
+    const u = await addUser(s, 'lan-guest')
+    await u.inject({ url: '/api/health', headers: { host: 'evil.example.com', 'x-forwarded-for': '1.2.3.4', 'x-forwarded-proto': 'https' } })
+    assert.equal(await pub(), 'https://music.example.com')
+    await u.inject({ url: '/api/health', headers: { host: '192.168.1.99:2290' } })
+    assert.ok(!(await lan()).includes('http://192.168.1.99:2290'))
   })
 
   test('адрес из настроек — первым; без порта — порт сервера; мусор не принимается; пустой — сброс', async () => {

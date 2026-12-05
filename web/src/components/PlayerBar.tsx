@@ -9,7 +9,7 @@ import { previousId, selectCurrent, upcoming, usePick, useStore } from '../store
 import type { Track } from '../types'
 import { Cover, cx, IconBtn, StatusMark } from './ui'
 import { PosSeek, PosTime } from './Position'
-import { isHost } from '../mode'
+import { isHost, ownVolume } from '../mode'
 
 /**
  * Жесты пальцем по мини-плееру: влево — следующий трек, вправо — предыдущий, вверх — большой плеер.
@@ -328,7 +328,7 @@ export function PlayerBar() {
       <div className="hidden min-w-0 flex-1 items-center justify-end gap-1 md:flex">
         <SleepButton />
         <SoundButton />
-        {isHost && <VolumeControl />}
+        {ownVolume && <VolumeControl />}
       </div>
     </div>
   )

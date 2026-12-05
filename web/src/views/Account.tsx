@@ -136,7 +136,7 @@ function BindServer() {
 
 /** Фото, имя, почта; внизу — сменить пароль и выйти */
 function Profile() {
-  const { account, saveAccount, toast, logout, standalone, me } = usePick('account', 'saveAccount', 'toast', 'logout', 'standalone', 'me')
+  const { account, saveAccount, toast, logout, standalone, me, leaveStandalone } = usePick('account', 'saveAccount', 'toast', 'logout', 'standalone', 'me', 'leaveStandalone')
   // логин не меняется: из профиля, а если там нет — из того, кто вошёл
   const login = account.login || me?.login || ''
   const online = useStore((s) => s.conn === 'online')
@@ -145,6 +145,8 @@ function Profile() {
   const [passOpen, setPassOpen] = useState(false)
   const [leaving, setLeaving] = useState(false) // окно «Выйти из аккаунта?»
   const [photoMenu, setPhotoMenu] = useState(false) // нажали на аватарку: загрузить новую / убрать
+  const [wiping, setWiping] = useState(false) // окно «Удалить профиль с телефона?»
+  const deleteProfileHere = useStore((s) => s.deleteProfileHere)
   const file = useRef<HTMLInputElement>(null)
 
   const nameError = !name.trim() ? t('acc.nameEmpty') : ''
@@ -164,8 +166,8 @@ function Profile() {
     <Section
       title={t('acc.profile')}
       action={
-        // выход — маленькой иконкой в углу, с подтверждением. Без сервера выходить неоткуда: профиль — сам телефон
-        standalone ? undefined : (
+        // выход — иконкой в углу, с подтверждением. Без сервера — на стартовый экран, музыка остаётся на телефоне
+        (
           <IconBtn title={t('acc.logout')} onClick={() => setLeaving(true)} className="-my-3 -me-2 h-11 w-11 bg-card-3 text-ink hover:text-red">
             <LogOut size={20} />
           </IconBtn>
@@ -251,12 +253,40 @@ function Profile() {
           </div>
         </Modal>
       )}
+      {/* телефон: стереть этот профиль с телефона целиком — тихой ссылкой внизу, с подтверждением */}
+      {!isHost && (
+        <button onClick={() => setWiping(true)} className="self-start text-xs text-muted hover:text-red">
+          {t('acc.deleteHere')}
+        </button>
+      )}
+      {wiping && (
+        <Modal onClose={() => setWiping(false)}>
+          <div className="mb-2 text-lg font-medium">{t('acc.deleteHereAsk')}</div>
+          <p className="mb-5 text-sm text-muted">{t(standalone ? 'acc.deleteHereSolo' : 'acc.deleteHereServer')}</p>
+          <div className="flex gap-2">
+            <button onClick={() => setWiping(false)} className="flex-1 rounded-full py-3 text-sm text-muted hover:text-fg">
+              {t('common.cancel')}
+            </button>
+            <button
+              onClick={() => {
+                setWiping(false)
+                void deleteProfileHere()
+              }}
+              className="flex flex-1 items-center justify-center gap-2 rounded-full bg-red py-3 text-sm text-on-red"
+            >
+              <Trash2 size={15} /> {t('acc.deleteHereGo')}
+            </button>
+          </div>
+        </Modal>
+      )}
       {passOpen && <PasswordDialog onClose={() => setPassOpen(false)} />}
       {leaving && (
         <Modal onClose={() => setLeaving(false)}>
           <div className="mb-2 text-lg font-medium">{t('acc.logoutAsk')}</div>
           <p className="mb-5 text-sm text-muted">
-            {t('acc.logoutHint')} · {t(me?.role === 'admin' ? 'users.admin' : (me ? me.role === 'owner' : isHost) ? 'acc.owner' : 'acc.member')}
+            {standalone
+              ? t('solo.leaveHint')
+              : `${t('acc.logoutHint')} · ${t(me?.role === 'admin' ? 'users.admin' : (me ? me.role === 'owner' : isHost) ? 'acc.owner' : 'acc.member')}`}
           </p>
           <div className="flex gap-2">
             <button onClick={() => setLeaving(false)} className="flex-1 rounded-full py-3 text-sm text-muted hover:text-fg">
@@ -265,7 +295,8 @@ function Profile() {
             <button
               onClick={() => {
                 setLeaving(false)
-                if (online) logout()
+                if (standalone) void leaveStandalone()
+                else if (online) logout()
                 else toast(t('acc.soon'))
               }}
               className="flex flex-1 items-center justify-center gap-2 rounded-full bg-red py-3 text-sm text-on-red"

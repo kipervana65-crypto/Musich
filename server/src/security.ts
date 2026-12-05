@@ -46,14 +46,14 @@ export function verifyMediaKey(db: Db, key: string, now = Date.now()): string | 
   return want.length === got.length && timingSafeEqual(want, got) ? uid : undefined
 }
 
-/** Какие адреса медиа-ключ открывает: только чтение файлов */
+/** Какие адреса медиа-ключ открывает: только чтение файлов. Ничего, что выдаёт ключи доступа: расширение VK
+ *  (в нём новый ключ входа) скачивается только с заголовком входа */
 export const MEDIA_ROUTES = [
   /^\/api\/tracks\/[^/]+\/(file|cover)$/,
   /^\/api\/covers\/[^/]+\/[^/]+$/,
   /^\/api\/playlists\/[^/]+\/cover$/,
   /^\/api\/sync\/file\/[^/]+$/,
   /^\/api\/export$/, // выгрузка музыки zip-ом (скачивание по ссылке)
-  /^\/api\/integrations\/vk\/extension$/,
 ]
 
 // ---------- двухэтапный вход (TOTP, RFC 6238) ----------

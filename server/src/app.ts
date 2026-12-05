@@ -356,12 +356,13 @@ export async function buildApp(
   }
   // По каким адресам сервер открывают: напрямую по домашнему (без прокси) — в lanSeen, последние 4, свежий первым;
   // через прокси по https-домену — в publicUrl. Переключатель «Домен / Дома» в вебе ведёт туда с кодом входа,
-  // поэтому запоминаем только запросы тех, кто вошёл: чужой в той же сети не подсунет свой адрес (и не заберёт код)
+  // поэтому запоминаем только запросы владельца: заголовки Host / X-Forwarded-* шлёт клиент, и любой другой вошедший
+  // (или чужой в той же сети) подсунул бы свой адрес — и забрал бы код входа владельца. Браузер их подделать не даст
   const LAN_HOST_RE = /^(10\.\d{1,3}\.\d{1,3}\.\d{1,3}|192\.168\.\d{1,3}\.\d{1,3}|172\.(1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3}|[a-z0-9-]+\.local)(:\d{1,5})?$/
   const DOMAIN_RE = /^[a-z0-9-]+(\.[a-z0-9-]+)*\.[a-z]{2,}(:\d{1,5})?$/
   let publicUrl = getSetting(db, 'publicUrl') ?? null
   app.addHook('onResponse', async (req) => {
-    if (!req.user) return
+    if (req.user?.role !== 'owner') return
     const first = (v: unknown) => String(v ?? '').split(',')[0]!.trim().toLowerCase()
     if (req.headers['x-forwarded-for'] || req.headers['x-real-ip'] || req.headers.forwarded) {
       const host = first(req.headers['x-forwarded-host'] ?? req.headers.host)
@@ -476,6 +477,9 @@ export async function buildApp(
   }))
 
   app.post<NewUserBody>('/api/auth/setup', { schema: newUserSchema }, async (req, reply) => {
+    // сервер уже работает по MUSICH_TOKEN (владелец есть, только без пароля) — пароль ему задаёт лишь тот, у кого этот токен,
+    // а не первый, кто открыл страницу: иначе чужой забрал бы себе всю библиотеку
+    if (cfg.token && !req.user) throw new HttpError(401, 'unauthorized', 'Сервер уже работает по MUSICH_TOKEN — войдите с ним, чтобы задать пароль')
     const r = await auth.setup(req.body.login, req.body.password, req.body.name?.trim() ?? '', agentName(req), (id) => lib.adoptOrphans(id))
     // музыка из MUSIC_DIR, которая ждала владельца
     if (cfg.scanOnStart) void startScan()
@@ -490,13 +494,17 @@ export async function buildApp(
     reply.header('Retry-After', Math.ceil(wait / 1000))
     throw tooMany(wait)
   }
-  // и по адресу, и по логину: с разных адресов (или за общим прокси) один логин всё равно не перебрать
+  // и по адресу, и по логину: с разных адресов (или за общим прокси) один логин всё равно не перебрать.
+  // Логин — как его ищет вход (без пробелов по краям, пустой — владелец): иначе « owner» обходил бы счётчик.
+  // Чужие неудачи по твоему логину не запирают тебя там, откуда ты уже входил: иначе любой мог бы не пускать владельца
   const byLogin = new Attempts()
+  const knownPlaces = new Map<string, Set<string>>() // логин → адреса, с которых он входил (до перезапуска)
   app.post<LoginBody>('/api/auth/login', { schema: loginSchema }, async (req, reply) => {
     const key = req.ip
-    const who = String(req.body.login ?? '').toLowerCase()
+    const who = (String(req.body.login ?? '').trim() || auth.owner()?.login || '').toLowerCase()
+    const known = knownPlaces.get(who)?.has(key) ?? false
     guard(loginAttempts, key, reply)
-    guard(byLogin, who, reply)
+    if (!known) guard(byLogin, who, reply)
     try {
       const r = await auth.login(req.body.login, req.body.password, tokenName(req), (u) => {
         if (!totpEnabled(db, u.id)) return
@@ -506,6 +514,9 @@ export async function buildApp(
       })
       loginAttempts.ok(key)
       byLogin.ok(who)
+      const places = knownPlaces.get(who) ?? new Set<string>()
+      if (places.size < 50) places.add(key)
+      knownPlaces.set(who, places)
       return signedIn(r)
     } catch (e) {
       // «нужен код» — не неудача: пароль верный, просто ещё не спросили код

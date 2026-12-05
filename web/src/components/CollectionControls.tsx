@@ -183,7 +183,8 @@ export function SortPicker<K extends string>({ options, sort, onChange }: { opti
     )
 
   return (
-    <div ref={box} className="relative flex min-w-[12.5rem] shrink-0 items-center rounded-full border border-ink/20">
+    <div ref={box} className="relative flex shrink-0 items-center rounded-full border border-ink/20 lg:min-w-[12.5rem]">
+      {/* средняя ширина — только значок порядка, подпись и стрелка с lg: иначе поиску не оставалось места */}
       <button
         onClick={() => setOpen(!open)}
         aria-haspopup="listbox"
@@ -192,8 +193,8 @@ export function SortPicker<K extends string>({ options, sort, onChange }: { opti
         className="flex min-w-0 flex-1 items-center gap-2 py-2.5 ps-4 pe-1 text-xs text-ink"
       >
         <Icon size={14} strokeWidth={1.8} className="shrink-0 text-ink-muted" />
-        <span className="flex-1 truncate text-start">{tx(cur.label)}</span>
-        <ChevronDown size={14} className={cx('shrink-0 text-ink-muted transition-transform', open && 'rotate-180')} />
+        <span className="hidden flex-1 truncate text-start lg:block">{tx(cur.label)}</span>
+        <ChevronDown size={14} className={cx('hidden shrink-0 text-ink-muted transition-transform lg:block', open && 'rotate-180')} />
       </button>
       <button
         onClick={() => onChange({ ...sort, desc: !sort.desc })}
@@ -207,7 +208,7 @@ export function SortPicker<K extends string>({ options, sort, onChange }: { opti
         <div
           role="listbox"
           aria-label={tx('sort.label')}
-          className="widget absolute start-0 top-full z-30 mt-2 flex w-auto flex-col gap-0.5 rounded-[calc(22px*var(--rk,1))] p-1.5 shadow-2xl ring-1 ring-line"
+          className="widget absolute end-0 top-full z-30 mt-2 flex w-52 flex-col lg:end-auto lg:start-0 lg:w-auto gap-0.5 rounded-[calc(22px*var(--rk,1))] p-1.5 shadow-2xl ring-1 ring-line"
         >
           <SortList options={options} sort={sort} onChange={onChange} done={() => setOpen(false)} />
         </div>

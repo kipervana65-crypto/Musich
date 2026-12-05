@@ -173,22 +173,15 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      - name: Вход в Docker Hub
-        if: env.DOCKERHUB_USERNAME != ''
-        uses: docker/login-action@v3
-        with:
-          username: ${{ secrets.DOCKERHUB_USERNAME }}
-          password: ${{ secrets.DOCKERHUB_TOKEN }}
       - name: Имя образа и теги
         id: meta
         uses: docker/metadata-action@v5
         with:
-          images: |
-            ghcr.io/${{ github.repository_owner }}/musich
-            name=docker.io/${{ env.DOCKERHUB_USERNAME }}/musich,enable=${{ env.DOCKERHUB_USERNAME != '' }}
+          images: ghcr.io/${{ github.repository_owner }}/musich
           tags: |
             type=semver,pattern={{version}}
             type=raw,value=latest
+      # Собираем и выкладываем только в ghcr.io: беда с Docker Hub не должна мешать основному образу.
       - name: Сборка и выкладка
         id: push
         uses: docker/build-push-action@v6
@@ -208,3 +201,38 @@ jobs:
           subject-name: ghcr.io/${{ github.repository_owner }}/musich
           subject-digest: ${{ steps.push.outputs.digest }}
           push-to-registry: true
+      # Docker Hub — по возможности: уже выложенный образ (обе архитектуры) копируется туда без пересборки.
+      # Ошибка здесь даёт предупреждение, но не валит релиз.
+      - name: Вход в Docker Hub
+        id: dockerhub-login
+        if: env.DOCKERHUB_USERNAME != ''
+        continue-on-error: true
+        uses: docker/login-action@v3
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+      - name: Копия образа на Docker Hub
+        if: env.DOCKERHUB_USERNAME != ''
+        continue-on-error: true
+        env:
+          LOGIN_OUTCOME: ${{ steps.dockerhub-login.outcome }}
+          GHCR_IMAGE: ghcr.io/${{ github.repository_owner }}/musich
+          DIGEST: ${{ steps.push.outputs.digest }}
+          TAGS: ${{ steps.meta.outputs.tags }}
+        run: |
+          hint="Нужен токен Docker Hub с правами «Read & Write» (Account Settings → Personal access tokens) в секрете DOCKERHUB_TOKEN. Образ в ghcr.io выложен."
+          if [ "$LOGIN_OUTCOME" != "success" ]; then
+            echo "::warning::Не удалось войти в Docker Hub — образ туда не скопирован. $hint"
+            exit 1
+          fi
+          src="$(echo "$GHCR_IMAGE" | tr '[:upper:]' '[:lower:]')"
+          hub="docker.io/$(echo "$DOCKERHUB_USERNAME" | tr '[:upper:]' '[:lower:]')/musich"
+          # те же теги, что metadata-action сделал для ghcr.io (<версия> и latest), но с именем на Docker Hub
+          args=()
+          while IFS= read -r tag; do
+            [ -n "$tag" ] && args+=(-t "$hub:${tag##*:}")
+          done <<< "$TAGS"
+          if ! docker buildx imagetools create "${args[@]}" "$src@$DIGEST"; then
+            echo "::warning::Не удалось скопировать образ на Docker Hub ($hub). $hint"
+            exit 1
+          fi

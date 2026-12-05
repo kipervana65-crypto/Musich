@@ -16,6 +16,14 @@ import { Cover, cx } from './ui'
 type Period = 'month' | 'year'
 type Top = { key: string; label: string; sub?: string; n: number; track?: Track }
 
+/** Слово к крупному числу («прослушиваний»): форма без числа. В арабском у 1 и 2 своя форма уже без числа («одно
+ *  прослушивание») — рядом с цифрой вышло бы дважды, поэтому берём общую форму */
+const NUM = '\u0000'
+const unitWord = (base: string, n: number) => {
+  const w = tn(base, n, { n: NUM })
+  return (w.includes(NUM) ? w : tn(base, 100, { n: NUM })).replace(NUM, '').trim()
+}
+
 function useRecap(plays: Play[], tracks: Track[], period: Period) {
   return useMemo(() => {
     const now = new Date()
@@ -60,7 +68,11 @@ function useRecap(plays: Play[], tracks: Track[], period: Period) {
     return {
       label,
       count,
-      hoursText: (seconds / 3600).toFixed(seconds < 36_000 ? 1 : 0),
+      // десятичный разделитель — как принято в языке интерфейса («1,5» по-русски, а не «1.5»)
+      hoursText: new Intl.NumberFormat(getLang(), {
+        minimumFractionDigits: seconds < 36_000 ? 1 : 0,
+        maximumFractionDigits: seconds < 36_000 ? 1 : 0,
+      }).format(seconds / 3600),
       when: count ? `${dayName}, ${String(hour).padStart(2, '0')}:00` : '—',
       fresh,
       tracks: top(tr, (k, n) => {
@@ -148,7 +160,7 @@ export function Recap({ plays, tracks }: { plays: Play[]; tracks: Track[] }) {
           <div className="mb-5 grid grid-cols-2 gap-3 md:grid-cols-4">
             {[
               [r.hoursText, tx('recap.hours')],
-              [String(r.count), tn('n.plays', r.count).replace(/^[\d\s.,]+/, '')],
+              [r.count.toLocaleString(getLang()), unitWord('n.plays', r.count)],
               [String(r.fresh.length), tx('recap.newArtists')],
               [r.when, tx('recap.when')],
             ].map(([big, small], i) => (
@@ -234,7 +246,7 @@ async function drawCard(r: R, coverSrc?: string): Promise<Blob> {
   g.fillText(String(r.count), nx, cy + 280)
   g.fillStyle = muted
   g.font = `400 34px ${font}`
-  g.fillText(tn('n.plays', r.count).replace(/^[\d\s.,]+/, ''), nx, cy + 326)
+  g.fillText(unitWord('n.plays', r.count), nx, cy + 326)
 
   // топ-5 треков и артистов
   const top = (title: string, items: Top[], y: number) => {

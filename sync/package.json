@@ -1,6 +1,6 @@
 {
   "name": "musich-sync",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "description": "Клиент синхронизации папки с музыкой с сервером MUSICH",
   "type": "module",
   "license": "UNLICENSED",

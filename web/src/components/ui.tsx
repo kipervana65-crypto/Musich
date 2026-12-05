@@ -187,7 +187,7 @@ export function Toggle({ on, onChange }: { on: boolean; onChange: (v: boolean) =
       <span
         className={cx(
           'absolute top-1 h-6 w-6 rounded-full transition-all',
-          on ? 'left-7 bg-on-sel' : 'left-1 bg-muted',
+          on ? 'start-7 bg-on-sel' : 'start-1 bg-muted',
         )}
       />
     </button>

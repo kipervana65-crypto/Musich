@@ -45,6 +45,8 @@ describe('безопасность', () => {
     assert.equal((await s.rawInject(`/api/tracks/${track.id}/cover?mk=${key}`)).statusCode, 200)
     // на API данных — нет
     assert.equal((await s.rawInject(`/api/tracks?mk=${key}`)).statusCode, 401)
+    // и не выдаёт ключ входа: расширение VK (в нём новый токен) — только с заголовком входа
+    assert.equal((await s.rawInject(`/api/integrations/vk/extension?origin=http%3A%2F%2Fx.test&mk=${key}`)).statusCode, 401)
     assert.equal((await s.rawInject({ method: 'DELETE', url: `/api/tracks/${track.id}/file?mk=${key}` })).statusCode !== 204, true)
     // подделка
     assert.equal((await s.rawInject(`/api/tracks/${track.id}/file?mk=${key.slice(0, -2)}xx`)).statusCode, 401)

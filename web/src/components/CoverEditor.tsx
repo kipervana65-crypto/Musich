@@ -159,7 +159,7 @@ function Editor({ edit }: { edit: CoverEdit }) {
           <span className="text-xs text-muted">{t('cover.orDrop')}</span>
         </button>
 
-        <div className="flex items-center gap-2 rounded-full bg-card-3 py-1 pr-1 pl-4">
+        <div className="flex items-center gap-2 rounded-full bg-card-3 py-1 pe-1 ps-4">
           <Link size={14} className="shrink-0 text-muted" />
           <input
             value={link}

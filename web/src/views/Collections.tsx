@@ -225,7 +225,7 @@ export function Albums() {
     <div>
       {/* заголовок — он же переключатель: «Альбомы ⌄» открывает список из трёх; количество — под ним */}
       {/* число — рядом с заголовком через точку; у «Интеграций» его нет */}
-      <PageTitle count={albumsTab === 'albums' ? albumCount.toLocaleString() : albumsTab === 'mine' ? mineCount.toLocaleString() : undefined}>
+      <PageTitle count={albumsTab === 'albums' ? albumCount.toLocaleString(getLang()) : albumsTab === 'mine' ? mineCount.toLocaleString(getLang()) : undefined}>
         <TitleSwitch tabs={tabs} value={albumsTab} onChange={setAlbumsTab} />
       </PageTitle>
       {albumsTab === 'albums' ? <TagAlbums /> : albumsTab === 'mine' ? <MineWithControls /> : <RemoteWithControls />}
@@ -238,7 +238,7 @@ export function Albums() {
  * шапка телефона обрезает то, что выходит за её край
  */
 function TitleSwitch<T extends string>({ tabs, value, onChange }: { tabs: { id: T; label: string; icon: typeof Disc3 }[]; value: T; onChange: (v: T) => void }) {
-  const [at, setAt] = useState<{ top: number; left: number } | null>(null)
+  const [at, setAt] = useState<{ top: number; left?: number; right?: number } | null>(null)
   const btn = useRef<HTMLButtonElement>(null)
   const cur = tabs.find((x) => x.id === value) ?? tabs[0]
   const big = !btn.current?.closest('header') && typeof window !== 'undefined' && window.matchMedia('(min-width: 768px)').matches
@@ -254,7 +254,8 @@ function TitleSwitch<T extends string>({ tabs, value, onChange }: { tabs: { id: 
         ref={btn}
         onClick={() => {
           const r = btn.current!.getBoundingClientRect()
-          setAt(at ? null : { top: r.bottom + 8, left: r.left })
+          // справа налево (арабский) заголовок у правого края — меню от его правого края, иначе уехало бы за экран
+          setAt(at ? null : document.documentElement.dir === 'rtl' ? { top: r.bottom + 8, right: window.innerWidth - r.right } : { top: r.bottom + 8, left: r.left })
         }}
         aria-haspopup="menu"
         aria-expanded={!!at}
@@ -269,7 +270,7 @@ function TitleSwitch<T extends string>({ tabs, value, onChange }: { tabs: { id: 
             <div
               role="menu"
               onClick={(e) => e.stopPropagation()}
-              style={{ top: at.top, left: Math.max(12, at.left) }}
+              style={at.right !== undefined ? { top: at.top, right: Math.max(12, at.right) } : { top: at.top, left: Math.max(12, at.left ?? 0) }}
               className="widget fixed flex min-w-56 flex-col gap-0.5 p-1.5 shadow-xl"
             >
               {tabs.map((x) => (
@@ -494,7 +495,7 @@ export function Artists() {
 
   return (
     <div>
-      <PageTitle count={items.length.toLocaleString()}>{tx('nav.artists')}</PageTitle>
+      <PageTitle count={items.length.toLocaleString(getLang())}>{tx('nav.artists')}</PageTitle>
       <Controls query={query} setQuery={setQuery} placeholder={tx('col.searchArtists')} sorts={ARTIST_SORTS} sort={sort} setSort={setSort} view={view} setView={setView} />
       <ItemsView items={items} view={view} memoryKey="artists" />
     </div>

@@ -87,6 +87,20 @@ const fill = (s: string, p?: Params) => (p ? s.replace(/\{(\w+)\}/g, (_, k) => S
 /** Строка по ключу: t('nav.home'), t('toast.plAdded', { name, n }) */
 export const t = (key: Key, p?: Params) => fill(desk(current, key, lookup(current, key)) ?? key, p)
 
+/** Строка «на потом»: запоминается ключом, а переводится при показе (shown). Для того, что хранится — название очереди
+ *  «Радио: X», «Поиск: q»: сменил язык — и оно на новом языке, а не на том, на каком включали */
+const LATER = '\u0001'
+export const tLater = (key: Key, p?: Params) => `${LATER}${key}${LATER}${JSON.stringify(p ?? {})}`
+export const shown = (s: string) => {
+  if (!s.startsWith(LATER)) return s
+  const [, key, raw] = s.split(LATER)
+  try {
+    return t(key as Key, JSON.parse(raw) as Params)
+  } catch {
+    return t(key as Key)
+  }
+}
+
 const rules = new Map<Lang, Intl.PluralRules>()
 
 /**
@@ -96,7 +110,17 @@ const rules = new Map<Lang, Intl.PluralRules>()
 export const tn = (base: string, n: number, p?: Params) => {
   if (!rules.has(current)) rules.set(current, new Intl.PluralRules(current))
   const cat = rules.get(current)!.select(n)
-  const s = lookup(current, `${base}_${cat}`) ?? lookup(current, `${base}_other`) ?? base
+  // сначала формы своего языка (нужная, иначе _other). Только если своих нет (словарь не загрузился) — английские
+  // по английским правилам: иначе у fr/it/ar без формы many/few бралась бы русская («1 000 000 прослушиваний»)
+  const mine = (current === 'ru' ? ru : dicts[current]) as Record<string, string> | undefined
+  const en = dicts.en as Record<string, string>
+  const enCat = new Intl.PluralRules('en').select(n)
+  const s =
+    desk(current, base, mine?.[`${base}_${cat}`] ?? mine?.[`${base}_other`]) ??
+    en[`${base}_${enCat}`] ??
+    en[`${base}_other`] ??
+    (ru as Record<string, string>)[`${base}_other`] ??
+    base
   return fill(s, { n: n.toLocaleString(current), ...p })
 }
 

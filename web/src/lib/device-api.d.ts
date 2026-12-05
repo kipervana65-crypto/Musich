@@ -32,6 +32,7 @@ export declare const localHash: (id: string) => string;
 export declare const excluded: () => Set<string>;
 export declare const pinned: () => Set<string>;
 export declare function pin(ids: string[]): void;
+export declare function unexclude(ids: string[]): void;
 export declare function warmUp(): Promise<void>;
 export declare const localSrc: (id: string) => string | undefined;
 export declare const localCover: (id: string) => string | undefined;
@@ -81,6 +82,17 @@ export declare const mirrorTrack: (id: string) => ServerTrack | undefined;
 export declare function moveMirror(server: string): Promise<void>;
 export declare function resetMirror(server: string): Promise<void>;
 export declare function mergeIntoMirror(server: string, ch: Changes): void;
+export declare function stashLibrary(id: string): Promise<void>;
+export declare function restoreLibrary(id: string): Promise<void>;
+export declare function deleteAccountFiles(id: string, saved: {
+    local?: string;
+    images?: string;
+    outbox?: string;
+}, others?: {
+    local?: string | null;
+    images?: string | null;
+    outbox?: string | null;
+}[]): Promise<void>;
 export type StoreAt = 'app' | 'shared' | 'tree';
 export type StoragePrefs = {
     folder: 'default' | 'custom';
@@ -117,7 +129,10 @@ export declare const queuedPlays: () => {
     at: string;
 }[];
 export declare const queuePlay: (trackId: string, at?: string) => void;
-export declare const clearPlays: (n: number) => void;
+export declare const clearPlays: (n: number, keep?: {
+    trackId: string;
+    at: string;
+}[]) => void;
 export declare function remapPlays(map: Map<string, string>): void;
 type LocalPlay = {
     trackId: string;

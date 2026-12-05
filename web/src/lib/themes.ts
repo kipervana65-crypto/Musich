@@ -61,8 +61,9 @@ export function luminance(hex: string): number {
   return 0.2126 * r + 0.7152 * g + 0.0722 * b
 }
 
-/** Текст поверх акцента: на светлом акценте (жёлтый, белый) — тёмный, иначе белый */
-export const onAccent = (hex: string) => (/^#?[0-9a-f]{6}$/i.test(hex) && luminance(hex) > 0.45 ? '#0a0a0a' : '#ffffff')
+/** Текст поверх акцента: на светлом акценте (жёлтый, белый, салатовый) — тёмный, иначе белый. Порог 0.3: светлее белый
+ *  текст читается хуже 3:1 (на 0.45 салатовые и бирюзовые кнопки были почти нечитаемы), а красный бренда (≈0.25) — с белым */
+export const onAccent = (hex: string) => (/^#?[0-9a-f]{6}$/i.test(hex) && luminance(hex) > 0.3 ? '#0a0a0a' : '#ffffff')
 
 // ---------- фоны ----------
 
@@ -391,25 +392,29 @@ export const newCustomTheme = (): CustomTheme => ({
 })
 
 /** Текст поверх фона страницы: средняя яркость цветов фона решает, тёмный он или светлый */
+// порог как у виджетов (≈0.18): с него тёмный текст контрастнее белого
 const inkFor = (bg: string[]) => {
-  const light = bg.reduce((a, c) => a + luminance(c), 0) / bg.length > 0.35
+  const light = bg.reduce((a, c) => a + luminance(c), 0) / bg.length > 0.18
   return light
     ? { ink: '#0a0a0a', inkMuted: '#555555', dot: 'rgb(0 0 0 / .12)' }
     : { ink: '#f4f4f4', inkMuted: '#a3a3a3', dot: 'rgb(255 255 255 / .08)' }
 }
 
 /** Виджеты из одного цвета: оттенки для вложенных блоков и текст — под его яркость */
+// Тёмный или светлый текст — какой контрастнее: примерно с яркости 0.18 тёмный читается лучше (на 0.4 у серых и
+// средних виджетов белый текст был еле виден, а серый #8a8a8a — совсем). Второстепенный — между текстом и виджетом
 const widgetMode = (card: string, dark: boolean) => {
-  const light = luminance(card) > 0.4
+  const light = luminance(card) > 0.18
   const toward = light ? '#000000' : '#ffffff'
+  const fg = light ? '#0a0a0a' : '#f4f4f4'
   return {
     card,
     card2: mix(card, toward, 0.06),
     card3: mix(card, toward, 0.12),
     line: mix(card, toward, 0.1),
     dotOff: mix(card, toward, 0.17),
-    fg: light ? '#0a0a0a' : '#f4f4f4',
-    muted: light ? '#5c5c5c' : '#8a8a8a',
+    fg,
+    muted: mix(fg, card, 0.42),
     border: dark ? mix(card, '#ffffff', 0.07) : 'transparent',
   }
 }
@@ -421,7 +426,8 @@ export function customPalette(c: CustomTheme): Palette {
   const build = (dark: boolean): Mode => {
     const bg = dark ? colors.map((x) => mix(x, '#000000', c.bg === 'mesh' ? 0.45 : 0.78)) : colors
     const base = c.bg === 'mesh' ? (dark ? '#050505' : mix(colors[0], '#ffffff', 0.55)) : bg[0]
-    const text = inkFor(c.bg === 'mesh' ? [base, ...bg] : bg)
+    // «пятна» — только по углам, почти вся страница — основа: текст по ней (иначе на светлой основе выходил белый)
+    const text = inkFor(c.bg === 'mesh' ? [base] : bg)
     return {
       page: base,
       dot: text.dot,
@@ -446,7 +452,9 @@ function imagePalette(c: CustomTheme, image: string): Palette {
     const lum = (c.lum ?? 0.3) * (1 - dim)
     const text = lum > 0.35 ? { ink: '#0a0a0a', inkMuted: '#3f3f3f', dot: 'rgb(0 0 0 / .1)' } : { ink: '#f4f4f4', inkMuted: '#c4c4c4', dot: 'rgb(255 255 255 / .06)' }
     return {
-      page: '#000000',
+      // под картинкой; ещё это цвет текста на выбранном (sel-page — цвета ink): при тёмном тексте фон светлый,
+      // иначе выбранная вкладка была бы чёрным по чёрному
+      page: text.ink === '#0a0a0a' ? '#ffffff' : '#000000',
       dot: text.dot,
       gradient: `linear-gradient(rgb(0 0 0 / ${dim}), rgb(0 0 0 / ${dim})), url("${image}")`,
       bgPos: `${fx}% ${fy}%`,

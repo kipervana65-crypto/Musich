@@ -1,9 +1,10 @@
 import { Download, ExternalLink, RefreshCw, TriangleAlert, Unlink, X } from 'lucide-react'
 import { useCallback, useEffect, useState, type KeyboardEvent, type ReactNode } from 'react'
-import { fmtAgo, t } from '../i18n'
+import { t } from '../i18n'
 import { api } from '../lib/api'
 import { usePick } from '../store'
 import { PlayerIcon } from './BrandIcons'
+import { IntRow } from './Integrations'
 import { Modal } from './Dialogs'
 import { cx, IconBtn } from './ui'
 
@@ -66,45 +67,22 @@ export function TelegramTile() {
   const r = st?.running
   return (
     <>
-      <div className={cx('flex min-w-0 flex-col gap-2 rounded-2xl p-3', st?.connected ? 'bg-card-2' : 'bg-card-2/50 ring-1 ring-line')}>
-        <div className="flex items-center gap-2.5">
-          <PlayerIcon id="telegram" size={28} />
-          <div className="min-w-0 flex-1 truncate text-sm font-medium">Telegram</div>
-        </div>
-        <div className="min-h-8 text-[11px] leading-snug text-muted">
-          {st?.connected ? (
-            <>
-              <div className="truncate text-fg/80">{st.account}</div>
-              {r ? (
-                <div className="truncate">{t('tg.running', { done: r.done, total: r.total || '…' })}</div>
-              ) : (
-                <>
-                  <div className="truncate">{t('tg.imported', { n: st.imported })}</div>
-                  {st.syncedAt && <div className="truncate">{fmtAgo(Date.parse(st.syncedAt))}</div>}
-                </>
-              )}
-            </>
-          ) : (
-            t('tg.hint')
-          )}
-          {st?.error && <div className="truncate text-red">{st.error}</div>}
-        </div>
-        {st?.connected ? (
-          <div className="mt-auto flex items-center gap-1">
-            <button onClick={() => void pull()} disabled={!!r} className={cx(pill, 'flex flex-1 items-center justify-center gap-1.5 bg-sel px-3 text-on-sel')}>
-              {r ? <RefreshCw size={12} className="animate-spin" /> : <Download size={12} />}
-              {t('tg.import')}
-            </button>
-            <IconBtn title={t('int.disconnect')} onClick={() => void disconnect()} className="h-8 w-8 text-muted hover:text-red">
-              <Unlink size={14} />
-            </IconBtn>
-          </div>
-        ) : (
-          <button onClick={() => setOpen(true)} className={cx(pill, 'mt-auto bg-card-3 hover:bg-card-2')}>
-            {t('acc.connect')}
-          </button>
-        )}
-      </div>
+      <IntRow
+        icon={<PlayerIcon id="telegram" size={36} />}
+        title="Telegram"
+        connected={!!st?.connected}
+        hint={st?.connected ? [st.account, r ? t('tg.running', { done: r.done, total: r.total || '…' }) : t('tg.imported', { n: st.imported })].join(' · ') : t('tg.hint')}
+        error={st?.error}
+        onConnect={() => setOpen(true)}
+      >
+        <button onClick={() => void pull()} disabled={!!r} className={cx(pill, 'flex flex-1 items-center justify-center gap-1.5 bg-sel px-3 text-on-sel')}>
+          {r ? <RefreshCw size={12} className="animate-spin" /> : <Download size={12} />}
+          {t('tg.import')}
+        </button>
+        <IconBtn title={t('int.disconnect')} onClick={() => void disconnect()} className="h-8 w-8 text-muted hover:text-red">
+          <Unlink size={14} />
+        </IconBtn>
+      </IntRow>
       {open && st && (
         <TelegramDialog
           configured={st.configured}

@@ -29,6 +29,7 @@ import { Cover, cx, IconBtn } from '../components/ui'
 import { DotText } from '../components/DotText'
 import { SelectionBar, TrackRow } from '../components/TrackRow'
 import { useDropdown } from '../components/CollectionControls'
+import { ListPlayButton } from '../components/ListPlayButton'
 import { Modal } from '../components/Dialogs'
 import { EditableCover } from '../components/CoverEditor'
 import { ScanBanner } from '../components/ScanBanner'
@@ -171,7 +172,7 @@ function SortMenu({ sort, setSort }: { sort: Sort; setSort: (s: Sort) => void })
   return (
     // relative — чтобы меню встало ровно под фильтром и было той же ширины
     // на телефоне порядок — в общем окне «Фильтры и порядок» (FiltersMenu)
-    <div ref={box} className="hidden shrink-0 items-center rounded-full border border-fg/20 sm:relative sm:flex sm:min-w-[13.5rem]">
+    <div ref={box} className="hidden shrink-0 items-center rounded-full border border-fg/20 sm:relative sm:flex lg:min-w-[13.5rem]">
       <button
         onClick={() => setOpen(!open)}
         aria-haspopup="listbox"
@@ -180,8 +181,8 @@ function SortMenu({ sort, setSort }: { sort: Sort; setSort: (s: Sort) => void })
         className="flex min-w-0 flex-1 items-center gap-2 py-2.5 ps-4 pe-1 text-xs text-fg"
       >
         <Icon size={14} strokeWidth={1.8} className="shrink-0 text-muted" />
-        <span className="hidden flex-1 truncate text-start sm:block">{tx(`sort.${sort.key}`)}</span>
-        <ChevronDown size={14} className={cx('hidden shrink-0 text-muted transition-transform sm:block', open && 'rotate-180')} />
+        <span className="hidden flex-1 truncate text-start lg:block">{tx(`sort.${sort.key}`)}</span>
+        <ChevronDown size={14} className={cx('hidden shrink-0 text-muted transition-transform lg:block', open && 'rotate-180')} />
       </button>
       <button
         onClick={() => setSort({ ...sort, desc: !sort.desc })}
@@ -196,7 +197,7 @@ function SortMenu({ sort, setSort }: { sort: Sort; setSort: (s: Sort) => void })
         <div
           role="listbox"
           aria-label={tx('sort.label')}
-          className="widget absolute end-0 top-full z-30 mt-2 flex w-52 flex-col gap-0.5 rounded-[calc(22px*var(--rk,1))] p-1.5 shadow-2xl ring-1 ring-line sm:start-0 sm:w-auto"
+          className="widget absolute end-0 top-full z-30 mt-2 flex w-52 flex-col gap-0.5 rounded-[calc(22px*var(--rk,1))] p-1.5 shadow-2xl ring-1 ring-line lg:start-0 lg:w-auto"
         >
           <SortOptions sort={sort} setSort={setSort} done={() => setOpen(false)} />
         </div>
@@ -337,9 +338,9 @@ function FiltersMenu(p: {
         )}
       >
         <SlidersHorizontal size={17} strokeWidth={1.8} className={cx('shrink-0 sm:size-3.5', !active && 'text-muted')} />
-        <span className="hidden sm:inline">{tx('lib.filters')}</span>
+        <span className="hidden lg:inline">{tx('lib.filters')}</span>
         {active > 0 && <span className="grid h-4 min-w-4 place-items-center rounded-full bg-on-sel px-1 font-mono text-[10px] text-sel">{active}</span>}
-        <ChevronDown size={14} className={cx('hidden shrink-0 transition-transform sm:block', !active && 'text-muted', open && 'rotate-180')} />
+        <ChevronDown size={14} className={cx('hidden shrink-0 transition-transform lg:block', !active && 'text-muted', open && 'rotate-180')} />
       </button>
 
       {open && !narrow && (
@@ -499,7 +500,7 @@ export function HeaderBack({ label, onBack, title }: { label: string; onBack: ()
   if (!slot) return null
   return createPortal(
     <div className="flex min-w-0 items-center gap-3">
-      <button onClick={onBack} aria-label={label} title={label} className="widget grid h-11 w-11 shrink-0 place-items-center rounded-full text-ink transition-transform active:scale-95">
+      <button onClick={onBack} aria-label={label} title={label} className="widget grid h-11 w-11 shrink-0 place-items-center rounded-full text-fg transition-transform active:scale-95">
         <ArrowLeft size={20} className="rtl:rotate-180" />
       </button>
       {title && (
@@ -713,7 +714,7 @@ export function Library() {
             openScope(null)
             setView(scope.type === 'album' ? 'albums' : 'artists')
           }}
-          className="label mb-4 hidden items-center gap-2 rounded-full bg-card-3 py-2.5 ps-3.5 pe-4 text-[13px] text-ink transition-colors hover:bg-sel hover:text-on-sel md:inline-flex"
+          className="label mb-4 hidden items-center gap-2 rounded-full bg-card-3 py-2.5 ps-3.5 pe-4 text-[13px] text-fg transition-colors hover:bg-sel hover:text-on-sel md:inline-flex"
         >
           <ArrowLeft size={18} className="rtl:rotate-180" /> {scope.type === 'album' ? tx('nav.albums') : tx('nav.artists')}
         </button>
@@ -732,7 +733,7 @@ export function Library() {
       {scope && gear && <ScopeSettings kind={scope.type} value={scope.value} onClose={() => setGear(false)} />}
       {scope ? (
         <div className="widget relative mb-4 flex items-center gap-5 p-5">
-          <IconBtn title={tx('scope.settings')} onClick={() => setGear(true)} className="absolute top-3 end-3 h-11 w-11 bg-card-3 text-ink">
+          <IconBtn title={tx('scope.settings')} onClick={() => setGear(true)} className="absolute top-3 end-3 h-11 w-11 bg-card-3">
             <Settings2 size={20} strokeWidth={1.7} />
           </IconBtn>
           <EditableCover
@@ -753,7 +754,7 @@ export function Library() {
             {scope.type === 'album' && albumArtist && (
               <button
                 onClick={() => openScope({ type: 'artist', value: artistsOf(albumArtist)[0] ?? albumArtist })}
-                className="block max-w-full truncate pe-12 text-start text-[15px] text-ink hover:underline"
+                className="block max-w-full truncate pe-12 text-start text-[15px] text-fg hover:underline"
               >
                 {albumArtist}
               </button>
@@ -774,22 +775,29 @@ export function Library() {
           </div>
         </div>
       ) : (
-        <PageTitle count={list.length.toLocaleString()}>
+        <PageTitle count={list.length.toLocaleString(getLang())}>
           {tx('lib.title')}
         </PageTitle>
       )}
 
       {/* поиск и фильтры прилипают к верху при прокрутке */}
       {/* высота и отступы — как у полосы альбомов и плейлистов: кнопки по 44 px, отступ 8 */}
-      <div className={cx(STICKY_BAR, 'mb-2 flex items-center gap-2 p-2 md:gap-3')}>
+      {/* слева — своя кнопка «Играть» (вне блока поиска), справа — блок поиска; прилипают к верху вместе */}
+      <div className="sticky top-0 z-20 mb-2 flex items-center gap-2">
+        {/* играть то, что на экране, в том же порядке (с учётом поиска, фильтров и сортировки);
+            акцентный цвет темы — как большая кнопка «Играть» в плеере; высота — как у блока поиска */}
+        <ListPlayButton ids={queue} onPlay={() => queue[0] && useStore.getState().play(queue[0], queue, scope ? scope.value : '')} />
+      {/* блок поиска — тот же вид, что у полосы альбомов, но липнет уже обёртка вокруг */}
+      <div className="widget flex min-w-0 flex-1 items-center gap-2 rounded-[calc(28px*var(--rk,1))] p-2 md:gap-3">
         <SearchButton />
-        <label className="widget hidden min-w-0 flex-1 items-center gap-3 rounded-full px-4 py-2.5 sm:flex sm:px-5 sm:py-3">
-          <Search size={16} strokeWidth={1.6} className="text-muted" />
+        {/* поле может ужаться до ширины лупы: min-w-0 у поля и у ввода, иначе подсказка вылезала на «Фильтры» */}
+        <label className="widget hidden min-w-0 flex-1 items-center gap-3 overflow-hidden rounded-full px-4 py-2.5 sm:flex sm:px-5 sm:py-3">
+          <Search size={16} strokeWidth={1.6} className="shrink-0 text-muted" />
           <input
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder={tx('lib.search')}
-            className="flex-1 bg-transparent text-sm outline-none placeholder:text-muted"
+            className="w-full min-w-0 flex-1 truncate bg-transparent text-sm outline-none placeholder:text-muted"
           />
         </label>
         {/* фильтры — одной кнопкой с окошком, рядом сортировка */}
@@ -797,6 +805,7 @@ export function Library() {
           <FiltersMenu tracks={scoped} filter={filter} setFilter={setFilterSynced} year={year} setYear={setYear} file={fileState} setFile={setFileState} sort={sort} setSort={setSort} />
           <SortMenu sort={sort} setSort={setSort} />
         </div>
+      </div>
       </div>
 
       <ScanBanner className="mb-4" />

@@ -2,15 +2,16 @@ import { create } from 'zustand'
 import { livePosition, useBuffering, usePos, useProgress } from './lib/pos'
 import { prefetchAudio } from './lib/webcache'
 import { useShallow } from 'zustand/react/shallow'
-import { detectLang, loadLang, setCurrentLang, t, type Lang, fmtSize } from './i18n'
-import { isHost } from './mode'
+import { detectLang, loadLang, setCurrentLang, t, tLater, type Lang, fmtSize } from './i18n'
+import { isHost, ownVolume } from './mode'
+import { isLeaving } from './lib/accounts'
 import { power as currentPower, watchPower, type Power } from './lib/power'
 import * as journal from './lib/node/journal'
 import * as pinCode from './lib/pin'
 import { trackCover, type Covers } from './lib/covers'
 import { fontStack, loadLook, loadRadius, saveColor, saveLook, saveRadius, type CustomTheme, type FontId } from './lib/themes'
 import { artistsOf, hasArtist, setArtistSeparators } from './lib/artists'
-import { api, ApiError, getApiBase, getToken, mediaUrl, probe, setApiBase, setDeviceId, setToken, setUnauthorizedHandler, setViewAs, uploadTrack, type Activity as ServerActivity, type AuthResult, type AuthStatus, type AuthUser, type ServerUser, type Changes, type Incoming, type Play, type Profile, type ServerPrefs, DEFAULT_SERVER_PREFS, type CompareResult, type IntegrationStatus, type ServerDevice, type ServerFolder, type ServerPlaylist, type ServerTrack, type Stats, type TokenInfo, mediaKeyFresh, setMediaKey, type DeviceInfo } from './lib/api'
+import { api, ApiError, getApiBase, getToken, mediaUrl, probe, setApiBase, setDeviceId, setToken, setUnauthorizedHandler, setViewAs, uploadCreated, uploadTrack, type Activity as ServerActivity, type AuthResult, type AuthStatus, type AuthUser, type ServerUser, type Changes, type Incoming, type Play, type Profile, type ServerPrefs, DEFAULT_SERVER_PREFS, type CompareResult, type IntegrationStatus, type ServerDevice, type ServerFolder, type ServerPlaylist, type ServerTrack, type Stats, type TokenInfo, mediaKeyFresh, setMediaKey, type DeviceInfo } from './lib/api'
 import type { Account, AlbumsTab, Device, Filter, MusicFolder, Playlist, PlaylistEditor, Scope, Theme, Track, TrackStatus, View } from './types'
 
 // какие сервисы сейчас забираются заново — чтобы не запускать второй раз поверх
@@ -259,9 +260,13 @@ export interface State {
   queueName: string      // откуда играем: «Все треки», плейлист, альбом
   upNext: string[]       // «играть следующим» / «в конец очереди» — идут раньше основного порядка
   history: string[]      // что уже играло
+  // играет трек из «Играть следующим»: с какого места основного порядка продолжить после него (at), и для какого трека
+  // это верно (for) — включили что-то другое, и якорь сам перестаёт действовать
+  queueAnchor: { at: string; for: string } | null
   fullPlayer: boolean
   phoneQueue: boolean // телефон: открыто окно очереди поверх большого плеера
   lyricsOpen: boolean // открыт текст песни (components/Lyrics.tsx)
+  settingsSection: string | null // раздел настроек, открытый на телефоне отдельной страницей — его закрывает и системная «Назад»
   probing: boolean // телефон показал библиотеку из кэша и ещё ищет сервер — значок «не в сети» рано
   searchOpen: boolean // телефон: открыто окно поиска
   trackInfoId: string | null
@@ -317,6 +322,8 @@ export interface State {
   signInServer: (raw: string, form: AuthForm) => Promise<string | null>
   startBinding: () => void
   cancelBinding: () => Promise<void>
+  deleteProfileHere: () => Promise<void> // стереть этот профиль с телефона: скачанное, библиотеку, неотправленное
+  leaveStandalone: () => Promise<void> // без сервера: «Выйти» — на стартовый экран; музыка и журнал остаются на телефоне
   unbindServer: () => Promise<void>
   confirmMerge: (useLocalName: boolean) => Promise<void>
   cancelMerge: () => Promise<void>
@@ -390,6 +397,7 @@ export interface State {
   setFullPlayer: (v: boolean) => void
   setPhoneQueue: (v: boolean) => void
   setLyricsOpen: (v: boolean) => void
+  setSettingsSection: (v: string | null) => void
   setSearchOpen: (v: boolean) => void
   showTrackInfo: (id: string | null) => void
   seek: (sec: number) => void
@@ -426,7 +434,7 @@ export interface State {
   downloadMany: (ids: string[]) => void
   askDelete: (id: string | null) => void
   deleteFromDevice: (id: string) => void
-  freeUpSpace: (ids: string[]) => Promise<void> // убрать с телефона пачкой (на сервере остаётся, само больше не качается)
+  freeUpSpace: (ids: string[], opts?: { stopKeep?: boolean }) => Promise<void> // убрать с телефона пачкой (на сервере остаётся, само больше не качается); stopKeep — заодно выключить «держать Избранное на телефоне» и «качать всё»
   deleteEverywhere: (id: string) => Promise<void>
   setUploadOpen: (v: boolean) => void
   uploadFiles: (files: File[]) => Promise<void>
@@ -642,6 +650,8 @@ async function recheckRoute(onSwitch: () => void, force = false) {
 const downloading = new Map<string, number>()
 // что сейчас уходит с телефона на сервер: id «up:…» → проценты
 const uploadingNow = new Map<string, number>()
+// удалили, пока файл уходил: когда загрузка закончится, трек не возвращаем (и с сервера убираем, если его создала она)
+const cancelledUp = new Set<string>()
 const isPendingId = (id: string) => id.startsWith('up:')
 const statusOf = (id: string): TrackStatus =>
   isHost ? 'synced' : isPendingId(id) ? 'uploading' : downloading.has(id) ? 'downloading' : dev?.isLocal(id) ? 'synced' : 'cloud'
@@ -709,7 +719,7 @@ const savedPlayer = ((): SavedPlayer => {
   }
 })()
 // на телефоне громкость — только кнопками телефона: своя громкость приложения всегда 100%
-if (audio && savedPlayer.volume !== undefined) audio.volume = isHost ? savedPlayer.volume / 100 : 1
+if (audio && savedPlayer.volume !== undefined) audio.volume = ownVolume ? savedPlayer.volume / 100 : 1
 
 // ---- форматы сервера → интерфейса ----
 
@@ -861,7 +871,7 @@ export const useStore = create<State>((set, get) => {
     const cur = s.tracks.find((t) => t.id === s.currentId)
     // на телефоне своей громкости у приложения нет — привязка к громкости телефона; выравнивание, таймер сна
     // и плавный вход остаются (они только убавляют)
-    const own = isHost ? s.volume / 100 : 1
+    const own = ownVolume ? s.volume / 100 : 1
     audio.volume = Math.max(0, Math.min(1, own * rgFactor(cur, s.settings.normalize) * sleepFade * k))
   }
   const startFadeIn = (ms: number) => {
@@ -974,21 +984,54 @@ export const useStore = create<State>((set, get) => {
     if (foreignData()) return
     const waiting = new Set(dev?.outbox().map((o) => o.id))
     journal.prune((id) => isPendingId(id) && !waiting.has(id))
-    const events = journal.sendable()
-    if (!events.length || get().conn !== 'online') return
+    journal.deferBlocked((id) => isPendingId(id) && rejectedUp.has(id))
+    // частями: месяц без сервера — тысячи событий, одним запросом сервер (или прокси) такое не примет — и журнал застрял бы
+    let stored = 0
+    let renumbered = false
+    // что сервер принял, но не применил (по времени правка оказалась не последней — проиграла): на экране она
+    // осталась бы до перезапуска, поэтому затронутое потом перечитываем с сервера
+    const lostTracks = new Set<string>()
+    let lostPlaylists = false
     try {
-      const r = await api<{ stored: number; applied: number; rejected: number; vector: Record<string, number> }>('/sync/push', { method: 'POST', body: { events } })
-      const have = r.vector[journal.nodeId()] ?? 0
-      // сервер нас не помнит (новая база, другой сервер) — новый узел и номера с 1
-      if (have < events[0].n - 1) {
-        journal.renumber()
-        return pushJournal()
+      for (let round = 0; round < 200; round++) {
+        const events = journal.sendable().slice(0, 300)
+        if (!events.length || get().conn !== 'online') break
+        const r = await api<{ stored: number; applied: number; rejected: number; vector: Record<string, number> }>('/sync/push', { method: 'POST', body: { events } })
+        const have = r.vector[journal.nodeId()] ?? 0
+        // сервер нас не помнит (новая база, другой сервер) — новый узел и номера с 1 (один раз)
+        if (have < events[0].n - 1) {
+          if (renumbered) break
+          journal.renumber()
+          renumbered = true
+          continue
+        }
+        if (r.applied < r.stored)
+          for (const e of events) {
+            if (e.n > have) continue
+            if (e.type === 'like.set') lostTracks.add(e.key)
+            else lostPlaylists = true
+          }
+        journal.dropUpTo(have)
+        stored += r.stored
+        if (have < events[events.length - 1].n) break // принял не всё — остальное в следующий раз
       }
-      journal.dropUpTo(have)
-      if (r.stored) await get().pullChanges()
     } catch {
       /* нет связи — в следующий раз */
     }
+    if (stored) await get().pullChanges().catch(() => {})
+    if (lostTracks.size || lostPlaylists) await refreshFromServer([...lostTracks].slice(0, 100), lostPlaylists).catch(() => {})
+  }
+  // перечитать с сервера отдельные треки и все плейлисты — то, где на экране могло остаться своё, а победило чужое
+  const refreshFromServer = async (trackIds: string[], playlists: boolean) => {
+    const fresh = (await Promise.all(trackIds.map((id) => api<ServerTrack>(`/tracks/${id}`).catch(() => null)))).filter((x): x is ServerTrack => !!x)
+    const byId = new Map(fresh.map((x) => [x.id, toTrack(x)]))
+    if (byId.size) set({ tracks: get().tracks.map((t) => byId.get(t.id) ?? t) })
+    if (playlists) {
+      const list = await api<ServerPlaylist[]>('/playlists')
+      const keep = new Map(get().playlists.map((p) => [p.id, p.keepOffline]))
+      set({ playlists: list.map((x) => toPlaylist(x, keep.get(x.id) ?? false)).sort(byPosition) })
+    }
+    refold()
   }
 
   // Лайк ставим/снимаем пачкой: сразу на экране, потом на сервере; не вышло — возвращаем как было
@@ -1269,13 +1312,57 @@ export const useStore = create<State>((set, get) => {
     else if (owner !== me) get().toast(t('acc.foreignPending'))
   }
 
-  // отправку, которую сервер не принял (не 415), в этот запуск больше не пробуем, файл не трогаем
-  const rejectedUp = new Set<string>()
+  // Отправку, которую сервер не принял (409, 413… — не 415), сутки не повторяем, файл не трогаем. Помним на диске:
+  // иначе каждый запуск грузил бы тот же файл заново. Пока трек не на сервере, его события и прослушивания ждут,
+  // а остальные уходят мимо них (journal.deferBlocked, очередь прослушиваний)
+  const REJECTED_KEY = 'musich-up-rejected'
+  const rejectedAll = (): Record<string, number> => {
+    try {
+      const v = JSON.parse(localStorage.getItem(REJECTED_KEY) ?? '{}') as unknown
+      return v && typeof v === 'object' ? (v as Record<string, number>) : {}
+    } catch {
+      return {}
+    }
+  }
+  const rejectedUp = {
+    has: (id: string) => Date.now() - (rejectedAll()[id] ?? 0) < 24 * 3600_000,
+    add: (id: string) => {
+      const waiting = new Set(dev?.outbox().map((o) => o.id))
+      const keep = Object.fromEntries(Object.entries(rejectedAll()).filter(([k]) => waiting.has(k)))
+      try {
+        localStorage.setItem(REJECTED_KEY, JSON.stringify({ ...keep, [id]: Date.now() }))
+      } catch {
+        /* не запомнили — попробуем снова в следующий запуск */
+      }
+    },
+  }
 
   // Пока сканируется папка, новые треки копим и показываем разом в конце — без дёрганого списка
   let cursor = 0
   const pending = new Map<string, Track>()
   const scanningNow = () => get().musicFolders.some((f) => f.scanning)
+  // Плейлист только что правили здесь — версию с сервера 8 секунд не показываем (это может быть наш же старый снимок),
+  // но и не теряем: курсор уже ушёл дальше, и чужая правка из этого окна иначе так и не появилась бы на экране
+  const deferredPl = new Map<string, Changes['playlists'][number]>()
+  let deferTimer: ReturnType<typeof setTimeout> | null = null
+  const applyDeferred = () => {
+    deferTimer = null
+    const playlists = new Map(get().playlists.map((p) => [p.id, p]))
+    let changed = false
+    let wait = 0
+    for (const [id, row] of deferredPl) {
+      const left = 8000 - (Date.now() - (plEdited.get(id) ?? 0))
+      if (left > 0) {
+        wait = Math.max(wait, left)
+        continue
+      }
+      deferredPl.delete(id)
+      playlists.set(id, toPlaylist(row, playlists.get(id)?.keepOffline ?? (!isHost && loadKeep().playlists.includes(id))))
+      changed = true
+    }
+    if (changed) set({ playlists: [...playlists.values()].sort(byPosition) })
+    if (deferredPl.size) deferTimer = setTimeout(applyDeferred, wait + 50)
+  }
   const applyChanges = (ch: Changes) => {
     // сервер сам сказал «трека больше нет» — только такие файлы потом убираем с телефона (см. runSync)
     for (const x of ch.tracks) if (x.status === 'deleted') tombs.add(x.id)
@@ -1296,7 +1383,12 @@ export const useStore = create<State>((set, get) => {
     }
     const playlists = new Map(get().playlists.map((p) => [p.id, p]))
     for (const s of ch.playlists) {
-      if (!s.deleted && Date.now() - (plEdited.get(s.id) ?? 0) < 8000) continue
+      if (!s.deleted && Date.now() - (plEdited.get(s.id) ?? 0) < 8000) {
+        deferredPl.set(s.id, s)
+        if (!deferTimer) deferTimer = setTimeout(applyDeferred, 8050)
+        continue
+      }
+      deferredPl.delete(s.id)
       if (s.deleted) playlists.delete(s.id)
       else playlists.set(s.id, toPlaylist(s, playlists.get(s.id)?.keepOffline ?? (!isHost && loadKeep().playlists.includes(s.id))))
     }
@@ -1624,6 +1716,13 @@ export const useStore = create<State>((set, get) => {
     cursor = 0
     mirrorFresh = false
     saveFlag(MERGE_KEY, false)
+    // без сервера всё, что накопится, — этого телефона, а не прежнего аккаунта: при следующей привязке оно уйдёт
+    // тому, к кому привязали (иначе считалось бы «чужим» и не отправлялось никогда)
+    try {
+      localStorage.removeItem(DATA_OWNER)
+    } catch {
+      /* не убрали — привязка к тому же аккаунту всё равно отправит */
+    }
     set({ mergePending: false, tracks: [], playlists: [], covers: {}, devices: [], activity: [], incoming: [], stats: null })
   }
 
@@ -1772,7 +1871,20 @@ export const useStore = create<State>((set, get) => {
   let syncAgain = false
   // зеркало сверено с сервером в этом запуске — только тогда можно убирать с телефона треки, которых на сервере нет
   let mirrorFresh = false
-  const paused = () => get().syncInfo.paused
+  // выход из аккаунта: синхронизация больше ничего не начинает (и runSync-у есть где остановиться)
+  let leavingAccount = false
+  const paused = () => leavingAccount || get().syncInfo.paused
+  /** Перед выходом из аккаунта: остановить синхронизацию и дождаться, пока текущий проход допишет своё —
+   *  иначе он записал бы библиотеку и скачанное уже после того, как записи аккаунта убраны (и они достались бы следующему) */
+  const quiesceSync = async () => {
+    leavingAccount = true
+    stopPolling()
+    if (syncTimer) {
+      clearTimeout(syncTimer)
+      syncTimer = null
+    }
+    for (let i = 0; syncing && i < 150; i++) await new Promise((r) => setTimeout(r, 100))
+  }
   const scheduleSync = () => {
     if (isHost || syncTimer || paused()) return
     syncTimer = setTimeout(() => {
@@ -1806,6 +1918,11 @@ export const useStore = create<State>((set, get) => {
             uploadingNow.set(item.id, p)
             refreshProgress(item.id)
           })
+          if (cancelledUp.delete(item.id)) {
+            uploadingNow.delete(item.id)
+            if (uploadCreated.has(st)) await api(`/tracks/${st.id}`, { method: 'DELETE' }).catch(() => {})
+            continue
+          }
           await d.settleOutbox(item, st)
           uploadingNow.delete(item.id)
           // у трека теперь серверный id: меняем его везде — в списке, очереди, «сейчас играет»
@@ -1844,11 +1961,24 @@ export const useStore = create<State>((set, get) => {
       }
 
       // прослушивания, накопленные без сети — после файлов: у отправленных треков id уже серверные.
-      // Трек ещё не отправлен — ждём; сервер сказал «нет такого трека» (400/404) — пропускаем; сбой сервера — в следующий раз
+      // Трек ещё не отправлен — ждём; сервер сказал «нет такого трека» (400/404) — пропускаем; сбой сервера — в следующий раз.
+      // Файл трека сервер не принял — его прослушивания остаются ждать в начале очереди, а остальные идут мимо
+      // Трек удалили до отправки (в очереди файлов его уже нет) — его прослушивания некуда отправлять: выбрасываем
       const plays = d.queuedPlays()
+      const inOutbox = new Set(d.outbox().map((o) => o.id))
       let sent = 0
+      const waitPlays: typeof plays = []
       for (const p of plays) {
-        if (isPendingId(p.trackId)) break
+        if (isPendingId(p.trackId)) {
+          if (!inOutbox.has(p.trackId)) {
+            sent++
+            continue
+          }
+          if (!rejectedUp.has(p.trackId)) break
+          waitPlays.push(p)
+          sent++
+          continue
+        }
         const ok = await api('/plays', { method: 'POST', body: { trackId: p.trackId, at: p.at } }).then(
           () => true,
           (e) => e instanceof ApiError && (e.status === 400 || e.status === 404),
@@ -1856,7 +1986,7 @@ export const useStore = create<State>((set, get) => {
         if (!ok) break
         sent++
       }
-      if (sent) d.clearPlays(sent)
+      if (sent > waitPlays.length) d.clearPlays(sent, waitPlays)
       // лайки и плейлисты, сделанные без сервера, — следом за файлами (их id уже серверные)
       await pushJournal()
 
@@ -1988,6 +2118,7 @@ export const useStore = create<State>((set, get) => {
       queue: null,
       upNext: [],
       history: [],
+      queueAnchor: null,
       shuffleOrder: null,
       plays: null,
       selected: [],
@@ -2031,7 +2162,10 @@ export const useStore = create<State>((set, get) => {
   const radioPick = (): string | null => {
     const s = get()
     const cur = s.tracks.find((t) => t.id === s.currentId)
-    const recent = new Set([...s.history, s.currentId])
+    // «недавнее» — хвост истории, не больше половины библиотеки: иначе на небольшой библиотеке радио быстро упиралось бы
+    // в пустоту (история хранит 200 треков) и молча возвращалось к началу очереди
+    const keep = Math.min(50, Math.floor(s.tracks.length / 2))
+    const recent = new Set([...(keep ? s.history.slice(-keep) : []), s.currentId])
     const offline = !isHost && s.conn !== 'online'
     const pool = s.tracks.filter((t) => !recent.has(t.id) && (!offline || dev?.isLocal(t.id)))
     if (!pool.length) return null
@@ -2043,16 +2177,23 @@ export const useStore = create<State>((set, get) => {
 
   // Что играть дальше: сначала ручная очередь, потом основной порядок.
   // auto — трек доиграл сам: в конце очереди — как в настройках (остановиться, сначала, радио); null — стоп
+  // «Играть следующим» вставляет треки не из очереди: пока они играют, помним, на каком месте очереди остановились —
+  // иначе после них очередь начиналась бы заново с первого трека
   const pickNext = (auto: boolean): string | null => {
-    const [first, ...rest] = get().upNext.filter((id) => id !== get().currentId)
+    const s = get()
+    const [first, ...rest] = s.upNext.filter((id) => id !== s.currentId)
     if (first) {
-      set({ upNext: rest })
+      // цепочка «Играть следующим» держит место, где была очередь до первой из них
+      const at = queueAt(s)
+      set({ upNext: rest, queueAnchor: at && order().includes(at) ? { at, for: first } : null })
       return first
     }
     const ids = order()
     if (!ids.length) return null
-    const i = ids.indexOf(get().currentId ?? '')
-    if (auto && (i === ids.length - 1 || (i === -1 && radio))) {
+    let i = radio ? ids.indexOf(s.currentId ?? '') : ids.indexOf(queueAt(s) ?? '')
+    if (s.queueAnchor) set({ queueAnchor: null })
+    // радио уже играет — продолжаем радио, даже если его трек есть в основном порядке («Все треки» — там вся библиотека)
+    if (auto && (i === ids.length - 1 || radio)) {
       const mode = get().settings.queueEnd
       if (mode === 'stop') return null
       if (mode === 'radio') {
@@ -2194,9 +2335,11 @@ export const useStore = create<State>((set, get) => {
     queueName: '', // пусто = «Все треки» на языке интерфейса
     upNext: [],
     history: [],
+    queueAnchor: null,
     fullPlayer: false,
     phoneQueue: false,
     lyricsOpen: false,
+    settingsSection: null,
     probing: false,
     searchOpen: false,
     trackInfoId: null,
@@ -2217,7 +2360,10 @@ export const useStore = create<State>((set, get) => {
       const next = { ...get().keepScopes, [type]: v ? [...cur, value] : cur }
       set({ keepScopes: next })
       saveKeep({ albums: next.album, artists: next.artist })
-      if (v) scheduleSync()
+      if (v) {
+        dev?.unexclude(get().tracks.filter((t) => (type === 'album' ? t.album === value : hasArtist(t, value))).map((t) => t.id))
+        scheduleSync()
+      }
     },
     covers: {},
     coverEdit: null,
@@ -2320,6 +2466,8 @@ export const useStore = create<State>((set, get) => {
             else if (s.searchOpen) set({ searchOpen: false })
             else if (s.uploadOpen) set({ uploadOpen: false })
             else if (s.fullPlayer) set({ fullPlayer: false })
+            // открыт раздел настроек (телефон) — «Назад» сначала к списку разделов, а не вон из настроек
+            else if (s.view === 'settings' && s.settingsSection) set({ settingsSection: null })
             else if (navStack.length) {
               const p = navStack.pop()!
               set({ view: p.view, scope: p.scope, playlistId: p.playlistId, albumsTab: p.albumsTab, selected: [], fullPlayer: p.player })
@@ -2515,6 +2663,29 @@ export const useStore = create<State>((set, get) => {
       stopPolling()
       set({ binding: true, conn: 'connect' })
     },
+    deleteProfileHere: async () => {
+      const d = await loadDevice()
+      const s = get()
+      await quiesceSync()
+      const acc = await import('./lib/accounts')
+      if (s.standalone) await acc.forgetCurrent({ kind: 'local' })
+      else {
+        // с сервера выходим по-честному: своё устройство из списка и вход — убрать; на сервере музыка и аккаунт остаются
+        const own = d.savedDeviceId()
+        if (own) await api(`/devices/${own}`, { method: 'DELETE' }).catch(() => {})
+        await api('/auth/logout', { method: 'POST' }).catch(() => {})
+        setToken(null)
+        await acc.forgetCurrent({ kind: 'server', login: s.account.login || s.me?.login || '', server: d.savedServer(), node: d.savedNode() || undefined })
+      }
+      location.reload()
+    },
+    leaveStandalone: async () => {
+      // профиль запоминается (аватарка, имя), его треки и журнал убираются в его отделение — перезапуск на стартовый
+      // экран; нажал там на его аватарку — сразу внутри, всё на месте
+      await quiesceSync()
+      await (await import('./lib/accounts')).leaveAccount({ kind: 'local', account: get().account })
+      location.reload()
+    },
     cancelBinding: async () => {
       const d = await loadDevice()
       forgetServer(d)
@@ -2542,6 +2713,12 @@ export const useStore = create<State>((set, get) => {
         const sid = onServer.get(norm(String((e.value as { name?: string } | undefined)?.name ?? '')))
         if (!sid) continue
         journal.mergePlaylist(e.key, sid)
+        // «держать на телефоне» переезжает на серверный плейлист вместе с правками
+        const kept = loadKeep().playlists
+        if (kept.includes(e.key)) {
+          saveKeep({ playlists: [...kept.filter((x) => x !== e.key && x !== sid), sid] })
+          set({ playlists: get().playlists.map((p) => (p.id === sid ? { ...p, keepOffline: true } : p)) })
+        }
         merged.add(e.key)
       }
       d.clearProfile()
@@ -2571,6 +2748,22 @@ export const useStore = create<State>((set, get) => {
         setDeviceId(null)
       }
       await api('/auth/logout', { method: 'POST' }).catch(() => {})
+      // телефон: аккаунт запоминается (аватарка, имя, логин — без пароля), его библиотека и скачанное убираются
+      // в его отделение — и перезапуск: стартовый экран с его аватаркой, вход снова — по паролю
+      if (!isHost && dev) {
+        const s = get()
+        await quiesceSync()
+        setToken(null)
+        await (await import('./lib/accounts')).leaveAccount({
+          kind: 'server',
+          account: s.account,
+          login: s.account.login || s.me?.login || '',
+          server: dev.savedServer(),
+          node: dev.savedNode() || undefined,
+        })
+        location.reload()
+        return
+      }
       signedOut('login')
     },
     changePassword: async (current, password) => {
@@ -2683,7 +2876,7 @@ export const useStore = create<State>((set, get) => {
       const ids = radioQueue(get().tracks, get().plays ?? [], seed)
       if (!ids.length) return
       const name = seed.artist ?? get().tracks.find((x) => x.id === seed.trackId)?.title ?? ''
-      get().play(ids[0], ids, t('radio.name', { name }))
+      get().play(ids[0], ids, tLater('radio.name', { name }))
     },
     play: (id, queue = null, queueName = '') => {
       radio = false
@@ -2718,8 +2911,15 @@ export const useStore = create<State>((set, get) => {
     prevTrack: () => {
       const ids = order()
       const i = ids.indexOf(get().currentId ?? '')
-      const before = get().history[get().history.length - 1]
-      if (i <= 0 && before) return goto(before)
+      const hist = get().history
+      const before = hist[hist.length - 1]
+      // в начале порядка или играет вставленный «Играть следующим» — назад по истории, к тому, что играло перед ним
+      if ((i <= 0 || queueAt(get()) !== get().currentId) && before) {
+        // шаг назад по истории: взятый трек из неё уходит, а уходящий в неё не ложится — иначе «Назад» ходил бы
+        // туда-обратно между двумя треками
+        goto(before)
+        return set({ history: hist.slice(0, -1) })
+      }
       goto(ids[(i - 1 + ids.length) % ids.length])
     },
     playNext: (id) => {
@@ -2745,9 +2945,11 @@ export const useStore = create<State>((set, get) => {
     },
     removeFromQueue: (id) => {
       const s = get()
-      // из ручной очереди — просто убрать; из основного порядка — закрепляем порядок уже без этого трека
-      if (s.upNext.includes(id)) return set({ upNext: s.upNext.filter((x) => x !== id) })
+      // убираем отовсюду: и из ручной очереди, и из основного порядка (иначе трек из «Играть следующим», который и так
+      // стоит дальше в альбоме, не исчезал бы, а переезжал на своё место)
+      if (s.upNext.includes(id) && !playOrder({ ...s, shuffle: false }).includes(id)) return set({ upNext: s.upNext.filter((x) => x !== id) })
       set({
+        upNext: s.upNext.filter((x) => x !== id),
         queue: playOrder({ ...s, shuffle: false }).filter((x) => x !== id),
         shuffleOrder: s.shuffleOrder?.filter((x) => x !== id) ?? null,
       })
@@ -2763,7 +2965,7 @@ export const useStore = create<State>((set, get) => {
       const ids = playOrder(s)
       const passed = ids.slice(0, Math.max(0, ids.indexOf(s.currentId ?? ''))).filter((x) => !list.includes(x))
       const order = s.currentId ? [...passed, s.currentId, ...list] : list
-      set({ queue: order, upNext: [], ...(s.shuffle ? { shuffleOrder: order } : {}) })
+      set({ queue: order, upNext: [], queueAnchor: null, ...(s.shuffle ? { shuffleOrder: order } : {}) })
     },
     setFullPlayer: (fullPlayer) => {
       if (!fullPlayer && get().fullPlayer) playerClosedAt = Date.now() // сразу за этим часто идут «к альбому/артисту»
@@ -2771,6 +2973,7 @@ export const useStore = create<State>((set, get) => {
     },
     setPhoneQueue: (phoneQueue) => set({ phoneQueue }),
     setLyricsOpen: (lyricsOpen) => set({ lyricsOpen }),
+    setSettingsSection: (settingsSection) => set({ settingsSection }),
     setSearchOpen: (searchOpen) => set({ searchOpen }),
     showTrackInfo: (trackInfoId) => set({ trackInfoId }),
     seek: (position) => {
@@ -3017,6 +3220,7 @@ export const useStore = create<State>((set, get) => {
         saveKeep(pid === LIKED_ID ? { liked: v } : { playlists: [...kept] })
       }
       if (v) {
+        dev?.unexclude(p.trackIds)
         const missing = get().tracks.filter((t) => p.trackIds.includes(t.id) && t.status === 'cloud')
         scheduleSync()
         get().toast(missing.length ? t('toast.dlStarted', { n: missing.length }) : t('toast.allOnDevice'))
@@ -3067,9 +3271,17 @@ export const useStore = create<State>((set, get) => {
       if (deleteId && isHost && !get().settings.askOnDelete) return void get().deleteEverywhere(deleteId)
       set({ deleteId })
     },
-    freeUpSpace: async (ids) => {
+    freeUpSpace: async (ids, opts) => {
       const d = dev
       if (!d) return
+      if (opts?.stopKeep) {
+        // тихо, без своих подсказок: итог скажет «Освобождено …»
+        if (get().likedOffline) {
+          set({ likedOffline: false })
+          saveKeep({ liked: false })
+        }
+        if (get().settings.autoDownload) get().setSetting('autoDownload', false)
+      }
       const mb = get().tracks.filter((x) => ids.includes(x.id)).reduce((a, x) => a + x.sizeMb, 0)
       for (const id of ids) {
         if (get().currentId === id) continue // играющий не трогаем
@@ -3096,8 +3308,14 @@ export const useStore = create<State>((set, get) => {
       const tr = get().tracks.find((x) => x.id === id)
       // ещё не отправлен — просто отменяем отправку и убираем файл с телефона
       if (isPendingId(id)) {
+        if (uploadingNow.has(id)) cancelledUp.add(id)
         await dev?.dropOutbox(id)
-        set({ deleteId: null, tracks: get().tracks.filter((x) => x.id !== id), selected: get().selected.filter((x) => x !== id) })
+        set({
+          deleteId: null,
+          tracks: get().tracks.filter((x) => x.id !== id),
+          selected: get().selected.filter((x) => x !== id),
+          upNext: get().upNext.filter((x) => x !== id),
+        })
         if (get().currentId === id) {
           set({ currentId: null, playing: false, position: 0 })
           syncAudio()
@@ -3118,6 +3336,8 @@ export const useStore = create<State>((set, get) => {
         tracks: get().tracks.filter((x) => x.id !== id),
         playlists: get().playlists.map((p) => ({ ...p, trackIds: p.trackIds.filter((x) => x !== id) })),
         selected: get().selected.filter((x) => x !== id),
+        // и из «Играть следующим»: иначе дальше заиграл бы удалённый трек, а перетаскивание двигало бы не ту строку
+        upNext: get().upNext.filter((x) => x !== id),
       })
       if (wasCurrent) {
         set({ currentId: null, playing: false, position: 0 })
@@ -3639,8 +3859,9 @@ let prefetchedFor = '' // для какого трека следующий уж
   let lastSave = 0
   const save = () => {
     const s = useStore.getState()
-    // в чужой библиотеке свой сохранённый плеер не трогаем — после выхода он вернётся как был
-    if (s.viewAs) return
+    // в чужой библиотеке свой сохранённый плеер не трогаем — после выхода он вернётся как был;
+    // выходим из аккаунта — его записи уже убраны, не пишем поверх
+    if (s.viewAs || isLeaving()) return
     const data = Object.fromEntries(PLAYER_FIELDS.map((k) => [k, s[k]]))
     try {
       localStorage.setItem(PLAYER_KEY, JSON.stringify(data))
@@ -3741,16 +3962,21 @@ export const previousId = (s: State): string | null => {
   const ids = playOrder(s)
   const i = ids.indexOf(s.currentId ?? '')
   const before = s.history[s.history.length - 1]
-  if (i <= 0 && before) return before
+  if ((i <= 0 || queueAt(s) !== s.currentId) && before) return before
   return ids.length ? ids[(i - 1 + ids.length) % ids.length] : null
 }
+
+/** С какого места основного порядка идёт очередь: обычно — играющий трек; играет вставленный «Играть следующим» —
+ *  место, где очередь была до него */
+export const queueAt = (s: State): string | null =>
+  s.queueAnchor && s.queueAnchor.for === s.currentId && playOrder(s).includes(s.queueAnchor.at) ? s.queueAnchor.at : s.currentId
 
 /** Что сыграет дальше: ручная очередь, потом основной порядок после текущего */
 /** Что сыграет дальше. wrap — с хвостом «по кругу» (после конца — начало): для воспроизведения; для показа «Дальше»
  *  круг не нужен — пройденное там всплывало снова в конце */
 export const upcoming = (s: State, n = 8, wrap = true) => {
   const ids = playOrder(s)
-  const i = ids.indexOf(s.currentId ?? '')
+  const i = ids.indexOf(queueAt(s) ?? '')
   const rest = wrap ? [...ids.slice(i + 1), ...ids.slice(0, Math.max(0, i))] : ids.slice(i + 1)
   return [...s.upNext, ...rest.filter((id) => !s.upNext.includes(id) && id !== s.currentId)].slice(0, n)
 }

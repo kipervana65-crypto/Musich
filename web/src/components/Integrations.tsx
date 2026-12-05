@@ -1,7 +1,7 @@
-import { Check, Copy, Download, ExternalLink, Plus, RefreshCw, Search, TriangleAlert, Unlink, X } from 'lucide-react'
+import { Check, ChevronRight, Copy, Download, ExternalLink, Plus, RefreshCw, Search, TriangleAlert, Unlink, X } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react'
-import { fmtAgo, t, tn, type Key } from '../i18n'
-import { api, getApiBase, mediaUrl, type CompareResult, type IntegrationStatus } from '../lib/api'
+import { t, tn, type Key } from '../i18n'
+import { api, fetchDownload, getApiBase, type CompareResult, type IntegrationStatus } from '../lib/api'
 import { usePick } from '../store'
 import { PlayerIcon } from './BrandIcons'
 import { TelegramTile } from './TelegramIntegration'
@@ -70,57 +70,42 @@ export function Integrations({ section }: { section: (title: string, children: R
         t('acc.integrations'),
         <>
           <p className="-mt-1 text-xs text-muted">{t('acc.integrationsHint')}</p>
-          {/* плитками: логотип и название сверху, статус, внизу — действия */}
-          <div className="grid grid-cols-2 gap-2">
+          {/* строками, как сервисы прослушиваний ниже: значок, название, состояние. Не подключён — нажал и подключаешь;
+              подключён — нажал и под строкой действия */}
+          <div>
             {SERVICES.map((s) => {
               const st = status.find((x) => x.service === s.id)
               return (
-                <div key={s.id} className={cx('flex min-w-0 flex-col gap-2 rounded-2xl p-3', st?.connected ? 'bg-card-2' : 'bg-card-2/50 ring-1 ring-line')}>
-                  <div className="flex items-center gap-2.5">
-                    <Logo s={s} size={40} />
-                    <div className="min-w-0 flex-1 truncate text-sm font-medium">{t(s.name)}</div>
-                  </div>
-                  <div className="min-h-8 text-[11px] leading-snug text-muted">
-                    {st?.connected ? (
-                      <>
-                        <div className="truncate text-fg/80">{st.account}</div>
-                        {st.total !== undefined && <div className="truncate">{t('int.missingOf', { n: st.missing ?? 0, total: st.total })}</div>}
-                        {st.syncedAt && <div className="truncate">{fmtAgo(Date.parse(st.syncedAt))}</div>}
-                      </>
-                    ) : (
-                      t('scr.off')
-                    )}
-                    {st?.error && <div className="truncate text-red">{st.error}</div>}
-                  </div>
-                  {st?.connected ? (
-                    <div className="mt-auto flex items-center gap-1">
-                      <button onClick={() => setComparing(s.id)} disabled={!st.syncedAt} className={cx(pill, 'flex-1 bg-sel px-3 text-on-sel')}>
-                        {t('int.compare')}
-                      </button>
-                      {/* Яндекс и VK: ещё ссылка, вход или список */}
-                      {(s.id === 'yandex' || s.id === 'vk') && (
-                        <IconBtn title={t('int.addMore')} onClick={() => setConnecting(s.id)} className="h-8 w-8 text-muted">
-                          <Plus size={15} />
-                        </IconBtn>
-                      )}
-                      {st.canSync && (
-                        <IconBtn title={t('int.refresh')} onClick={() => void sync(s.id)} className="h-8 w-8 text-muted">
-                          <RefreshCw size={14} className={cx(busy === s.id && 'animate-spin')} />
-                        </IconBtn>
-                      )}
-                      <IconBtn title={t('int.disconnect')} onClick={() => void disconnect(s.id as Live)} className="h-8 w-8 text-muted hover:text-red">
-                        <Unlink size={14} />
-                      </IconBtn>
-                    </div>
-                  ) : (
-                    <button onClick={() => setConnecting(s.id as Live)} className={cx(pill, 'mt-auto bg-card-3 hover:bg-card-2')}>
-                      {t('acc.connect')}
-                    </button>
+                <IntRow
+                  key={s.id}
+                  icon={<PlayerIcon id={s.id} size={36} />}
+                  title={t(s.name)}
+                  connected={!!st?.connected}
+                  hint={st?.connected ? [st.account, st.total !== undefined && t('int.missingOf', { n: st.missing ?? 0, total: st.total })].filter(Boolean).join(' · ') : undefined}
+                  error={st?.error}
+                  onConnect={() => setConnecting(s.id)}
+                >
+                  <button onClick={() => setComparing(s.id)} disabled={!st?.syncedAt} className={cx(pill, 'flex-1 bg-sel px-3 text-on-sel')}>
+                    {t('int.compare')}
+                  </button>
+                  {/* Яндекс и VK: ещё ссылка, вход или список */}
+                  {(s.id === 'yandex' || s.id === 'vk') && (
+                    <IconBtn title={t('int.addMore')} onClick={() => setConnecting(s.id)} className="h-8 w-8 text-muted">
+                      <Plus size={15} />
+                    </IconBtn>
                   )}
-                </div>
+                  {st?.canSync && (
+                    <IconBtn title={t('int.refresh')} onClick={() => void sync(s.id)} className="h-8 w-8 text-muted">
+                      <RefreshCw size={14} className={cx(busy === s.id && 'animate-spin')} />
+                    </IconBtn>
+                  )}
+                  <IconBtn title={t('int.disconnect')} onClick={() => void disconnect(s.id)} className="h-8 w-8 text-muted hover:text-red">
+                    <Unlink size={14} />
+                  </IconBtn>
+                </IntRow>
               )
             })}
-            {/* Telegram — не список для сравнения, а музыка файлами: своя плитка */}
+            {/* Telegram — не список для сравнения, а музыка файлами: своя строка */}
             <TelegramTile />
           </div>
         </>,
@@ -148,6 +133,31 @@ export function Integrations({ section }: { section: (title: string, children: R
       )}
       {comparing && <CompareDialog service={comparing} onClose={() => setComparing(null)} />}
     </>
+  )
+}
+
+/**
+ * Строка сервиса — как строки ListenBrainz и Last.fm: значок, название (под ним — аккаунт), справа состояние и стрелка.
+ * Не подключён — нажатие открывает подключение; подключён — раскрывает под строкой его действия (children)
+ */
+export function IntRow({ icon, title, connected, hint, error, onConnect, children }: { icon: ReactNode; title: string; connected: boolean; hint?: string; error?: string; onConnect: () => void; children: ReactNode }) {
+  const [open, setOpen] = useState(false)
+  return (
+    <div className="border-b border-line last:border-0">
+      <button onClick={() => (connected ? setOpen((o) => !o) : onConnect())} className="group flex w-full items-center gap-3 py-4 text-start">
+        {icon}
+        <span className="min-w-0 flex-1">
+          <span className="block text-[15px]">{title}</span>
+          {hint && <span className="block truncate text-xs text-muted">{hint}</span>}
+          {error && <span className="block truncate text-xs text-red">{error}</span>}
+        </span>
+        <span className={cx('shrink-0 text-xs', connected ? 'text-fg' : 'text-muted')}>{connected ? t('scr.on') : t('acc.connect')}</span>
+        <span className="grid h-8 w-8 shrink-0 place-items-center rounded-full bg-card-3 text-muted transition-colors group-hover:text-fg">
+          <ChevronRight size={16} className={cx('transition-transform rtl:rotate-180', open && 'rotate-90 rtl:rotate-90')} />
+        </span>
+      </button>
+      {connected && open && <div className="-mt-1 flex items-center gap-1 pb-4">{children}</div>}
+    </div>
   )
 }
 
@@ -351,11 +361,11 @@ function CompareDialog({ service, onClose }: { service: Live; onClose: () => voi
           <div className="-mx-2 max-h-[50vh] overflow-y-auto">
             {shown.length === 0 && <div className="py-8 text-center text-sm text-muted">{t(tab === 'missing' ? 'int.allHere' : 'int.noneHere')}</div>}
             {shown.map((x) => (
+              <div key={x.id} className="flex items-center">
               <button
-                key={x.id}
                 disabled={!x.localId}
                 onClick={() => x.localId && play(x.localId)}
-                className="flex w-full items-center gap-3 rounded-xl px-2 py-1.5 text-start enabled:hover:bg-card-2"
+                className="flex min-w-0 flex-1 items-center gap-3 rounded-xl px-2 py-1.5 text-start enabled:hover:bg-card-2"
               >
                 {x.localId ? <Check size={14} className="shrink-0 text-green" /> : <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-red" />}
                 <div className="min-w-0 flex-1">
@@ -365,6 +375,8 @@ function CompareDialog({ service, onClose }: { service: Live; onClose: () => voi
                   <div className="truncate text-[11px] text-muted">{[x.liked ? t('int.liked') : '', ...x.lists].filter(Boolean).join(' · ')}</div>
                 </div>
               </button>
+              {!x.localId && <span className="label shrink-0 pe-2 text-muted">{t('int.notInLibrary')}</span>}
+              </div>
             ))}
           </div>
           <div className="mt-3 flex flex-wrap items-center justify-between gap-2 text-xs text-muted">
@@ -504,13 +516,15 @@ type Browser = 'chromium' | 'firefox'
 function VkExtension({ onConnected }: { onConnected: () => void }) {
   const { loadTokens } = usePick('loadTokens')
   const [browser, setBrowser] = useState<Browser>(/firefox/i.test(navigator.userAgent) ? 'firefox' : 'chromium')
+  const [err, setErr] = useState('')
   const download = () => {
-    const a = document.createElement('a')
-    a.href = `${mediaUrl('/integrations/vk/extension')}&origin=${encodeURIComponent(getApiBase() || location.origin)}`
-    a.download = 'musich-vk.zip'
-    a.click()
-    // ключ расширения — новый вход: пусть сразу появится в «Устройствах»
-    setTimeout(() => void loadTokens(), 1500)
+    setErr('')
+    // запросом с заголовком входа: по ссылке с медиа-ключом сервер ключ расширения не выдаёт
+    fetchDownload('/integrations/vk/extension', { origin: getApiBase() || location.origin }, 'musich-vk.zip').then(
+      // ключ расширения — новый вход: пусть сразу появится в «Устройствах»
+      () => void loadTokens(),
+      (e: Error) => setErr(e.message),
+    )
   }
   const code = (s: string) => <code className="rounded bg-card-3 px-1.5 py-0.5 font-mono text-[12px]">{s}</code>
   return (
@@ -519,6 +533,7 @@ function VkExtension({ onConnected }: { onConnected: () => void }) {
       <button onClick={download} className="mb-5 flex w-full items-center justify-center gap-2 rounded-full bg-sel py-3 text-sm text-on-sel">
         <Download size={15} /> {t('int.extDownload')}
       </button>
+      {err && <p className="-mt-3 mb-4 text-xs text-red">{err}</p>}
       <div className="mb-3 flex gap-1.5">
         {(['chromium', 'firefox'] as const).map((b) => (
           <button

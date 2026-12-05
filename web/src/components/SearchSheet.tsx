@@ -1,7 +1,7 @@
 import { ArrowLeft, Search, X } from 'lucide-react'
 import { groupByArtist } from '../lib/artists'
 import { albumCover, artistImage } from '../lib/covers'
-import { t as tx, tn } from '../i18n'
+import { t as tx, tLater, tn } from '../i18n'
 import { useState } from 'react'
 import { usePick, useStore } from '../store'
 import { matcher } from '../views/Library'
@@ -91,7 +91,7 @@ function SearchBody() {
           <section>
             <div className="label px-4 pb-1 text-muted">{tn('n.tracks', found.length)}</div>
             {found.slice(0, 200).map((x, i) => (
-              <TrackRow key={x.id} t={x} i={i} queue={queue} source={tx('search.source', { q: query.trim() })} />
+              <TrackRow key={x.id} t={x} i={i} queue={queue} source={tLater('search.source', { q: query.trim() })} />
             ))}
           </section>
         )}

@@ -1,6 +1,8 @@
 // Клиент API сервера (контракт — docs/API.md). Веб-морда раздаётся тем же сервером,
 // поэтому адрес относительный; в dev vite проксирует /api на локальный сервер.
 
+import { t } from '../i18n'
+
 export interface AuthStatus {
   setupDone: boolean
   authenticated: boolean
@@ -392,6 +394,20 @@ export function startDownload(url: string) {
   a.remove()
 }
 
+/** Скачать файл запросом с заголовком входа (не ссылкой с медиа-ключом): для того, что выдаёт новый ключ доступа */
+export async function fetchDownload(path: string, params: Record<string, string>, name: string) {
+  const res = await fetch(`${base}/api${path}?${new URLSearchParams(params)}`, { headers: authHeaders(false) })
+  if (!res.ok) {
+    const data = await res.json().catch(() => null)
+    throw new ApiError(res.status, data?.error ?? 'error', data?.message ?? res.statusText)
+  }
+  const a = document.createElement('a')
+  a.href = URL.createObjectURL(await res.blob())
+  a.download = name
+  a.click()
+  setTimeout(() => URL.revokeObjectURL(a.href), 30_000)
+}
+
 /** Отправить файл бэкапа — сервер проверит его и перезапустится уже с ним */
 /** Бэкап: POST (пароль — в теле, не в адресе); с паролем файл зашифрован (.musich) */
 export async function downloadBackup(password?: string) {
@@ -400,7 +416,7 @@ export async function downloadBackup(password?: string) {
     headers: { ...authHeaders(), 'Content-Type': 'application/json' },
     body: JSON.stringify(password ? { password } : {}),
   })
-  if (!res.ok) throw new ApiError(res.status, 'backup', `Не вышло: ${res.status}`)
+  if (!res.ok) throw new ApiError(res.status, 'backup', t('bak.failed', { code: res.status }))
   const name = /filename="([^"]+)"/.exec(res.headers.get('Content-Disposition') ?? '')?.[1] ?? 'musich-backup.db'
   const a = document.createElement('a')
   a.href = URL.createObjectURL(await res.blob())
@@ -421,6 +437,9 @@ export async function uploadBackup(file: File, password?: string): Promise<void>
   }
 }
 
+/** Треки, которые загрузка создала (201), а не нашла уже готовыми (200): отменённую загрузку убираем с сервера только их */
+export const uploadCreated = new WeakSet<object>()
+
 /** Загрузка файла трека с прогрессом (fetch прогресс отправки не умеет) */
 export function uploadTrack(file: File, onProgress: (p: number) => void): Promise<ServerTrack> {
   return new Promise((resolve, reject) => {
@@ -436,7 +455,10 @@ export function uploadTrack(file: File, onProgress: (p: number) => void): Promis
       } catch {
         /* не JSON — ниже будет общая ошибка */
       }
-      if (xhr.status >= 200 && xhr.status < 300) return resolve(data as unknown as ServerTrack)
+      if (xhr.status >= 200 && xhr.status < 300) {
+        if (xhr.status === 201 && data) uploadCreated.add(data)
+        return resolve(data as unknown as ServerTrack)
+      }
       if (xhr.status === 401) onUnauthorized(data?.error ?? 'unauthorized')
       reject(new ApiError(xhr.status, data?.error ?? 'error', data?.message ?? xhr.statusText))
     }

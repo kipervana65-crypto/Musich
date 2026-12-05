@@ -4,9 +4,13 @@ import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
+import android.content.SharedPreferences;
+import android.content.pm.PackageManager;
 import android.media.AudioManager;
+import android.os.Build;
 import android.os.Bundle;
 
+import androidx.core.app.ActivityCompat;
 import androidx.core.content.ContextCompat;
 
 import com.getcapacitor.BridgeActivity;
@@ -35,6 +39,19 @@ public class MainActivity extends BridgeActivity {
         // крупный шрифт системы WebView применяет только к тексту — вёрстка разъезжается; масштаб — в настройках MUSICH
         getBridge().getWebView().getSettings().setTextZoom(100);
         ContextCompat.registerReceiver(this, noisy, new IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY), ContextCompat.RECEIVER_EXPORTED);
+        // раз в сутки — не вышла ли новая версия (уведомление, даже когда приложение закрыто)
+        UpdateWorker.schedule(this);
+        askNotificationsOnce();
+    }
+
+    /** Android 13+: уведомления — только с разрешения. Спрашиваем один раз; отказал — больше не пристаём */
+    private void askNotificationsOnce() {
+        if (Build.VERSION.SDK_INT < 33) return;
+        if (ContextCompat.checkSelfPermission(this, android.Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED) return;
+        SharedPreferences p = getSharedPreferences("musich-updates", MODE_PRIVATE);
+        if (p.getBoolean("asked", false)) return;
+        p.edit().putBoolean("asked", true).apply();
+        ActivityCompat.requestPermissions(this, new String[] { android.Manifest.permission.POST_NOTIFICATIONS }, 2201);
     }
 
     @Override

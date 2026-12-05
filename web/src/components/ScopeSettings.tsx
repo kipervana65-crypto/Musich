@@ -4,7 +4,7 @@ import { albumEdit, artistEdit } from '../lib/covers'
 import { isOnDevice } from '../lib/format'
 import { t as tx } from '../i18n'
 import { isHost } from '../mode'
-import { usePick, withLiked } from '../store'
+import { SMART_PREFIX, usePick, withLiked } from '../store'
 import { Modal } from './Dialogs'
 import { cx, DotLine, IconBtn, Toggle } from './ui'
 
@@ -16,10 +16,10 @@ export type ScopeKind = 'album' | 'artist' | 'playlist'
  */
 export function ScopeSettings({ kind, value, onClose }: { kind: ScopeKind; value: string; onClose: () => void }) {
   const s = usePick(
-    'tracks', 'playlists', 'likedOffline', 'ui', 'setUi', 'keepScopes', 'setKeepScope', 'setKeepOffline',
+    'tracks', 'playlists', 'likedOffline', 'plays', 'ui', 'setUi', 'keepScopes', 'setKeepScope', 'setKeepOffline',
     'openCoverEdit', 'openArtistRename', 'openPlaylistEditor',
   )
-  const playlist = kind === 'playlist' ? withLiked(s.tracks, s.playlists, s.likedOffline).find((p) => p.id === value) : undefined
+  const playlist = kind === 'playlist' ? withLiked(s.tracks, s.playlists, s.likedOffline, s.plays).find((p) => p.id === value) : undefined
   const list =
     kind === 'album' ? s.tracks.filter((t) => t.album === value)
     : kind === 'artist' ? s.tracks.filter((t) => hasArtist(t, value))
@@ -27,6 +27,8 @@ export function ScopeSettings({ kind, value, onClose }: { kind: ScopeKind; value
   const local = list.filter((t) => isOnDevice(t.status)).length
   const name = playlist?.name ?? value
 
+  // умный плейлист собирается сам и ничего не хранит — держать его на телефоне нечем (переключатель ничего бы не делал)
+  const smart = kind === 'playlist' && value.startsWith(SMART_PREFIX)
   const kept = kind === 'playlist' ? !!playlist?.keepOffline : s.keepScopes[kind].includes(value)
   const setKept = (v: boolean) => (kind === 'playlist' ? s.setKeepOffline(value, v) : s.setKeepScope(kind, value, v))
   const hidden = s.ui.hidden[kind].includes(value)
@@ -69,7 +71,7 @@ export function ScopeSettings({ kind, value, onClose }: { kind: ScopeKind; value
       )}
       <div className={cx('flex flex-col gap-4', actions.length > 0 && 'border-t border-line pt-4')}>
         {/* на сервере всё и так в хранилище — держать «на устройстве» нечего */}
-        {!isHost && (
+        {!isHost && !smart && (
           <div>
             <div className="flex items-center justify-between gap-3">
               <div className="min-w-0">

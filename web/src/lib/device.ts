@@ -4,6 +4,7 @@ import { Device } from '@capacitor/device'
 import { Directory, Encoding, Filesystem } from '@capacitor/filesystem'
 import { Network } from '@capacitor/network'
 import type { Changes, ServerPlaylist, ServerTrack } from './api'
+import { t as tx } from '../i18n'
 
 /**
  * Приложение на телефоне (режим device, Capacitor): своя копия музыки и библиотеки, чтобы слушать без сети.
@@ -75,9 +76,9 @@ export async function deviceName(): Promise<string> {
   try {
     const info = await Device.getInfo()
     const name = [info.manufacturer, info.model].filter(Boolean).join(' ').trim()
-    return name || 'Телефон'
+    return name || tx('eco.phone')
   } catch {
-    return 'Телефон'
+    return tx('eco.phone')
   }
 }
 
@@ -125,6 +126,14 @@ export function pin(ids: string[]) {
   }
   setList(PINNED_KEY, p)
   setList(EXCLUDED_KEY, ex)
+}
+
+/** Снова включили «Хранить на телефоне» (плейлист, избранное, альбом): удалённое раньше «только здесь» опять качаем */
+export function unexclude(ids: string[]) {
+  const ex = excluded()
+  let changed = false
+  for (const id of ids) changed = ex.delete(id) || changed
+  if (changed) setList(EXCLUDED_KEY, ex)
 }
 
 /** Адрес файла приложения для <audio>/<img> (WebView не открывает file:// напрямую) */
@@ -175,7 +184,22 @@ async function ensureDir(path: string) {
  * Скачать трек (и обложку) в папку приложения. url — адрес файла на сервере (с токеном),
  * onProgress — 0..100. Сначала во временное имя: оборванная загрузка не выглядит скачанной
  */
+// что сейчас качается и что из этого успели удалить: такой трек по окончании загрузки не записываем как скачанный
+const downloadingNow = new Set<string>()
+const droppedWhileDownloading = new Set<string>()
+
 export async function downloadTrack(t: ServerTrack, url: string, coverUrl: string | undefined, onProgress: (p: number) => void) {
+  downloadingNow.add(t.id)
+  droppedWhileDownloading.delete(t.id)
+  try {
+    await downloadTrackNow(t, url, coverUrl, onProgress)
+  } finally {
+    downloadingNow.delete(t.id)
+    droppedWhileDownloading.delete(t.id)
+  }
+}
+
+async function downloadTrackNow(t: ServerTrack, url: string, coverUrl: string | undefined, onProgress: (p: number) => void) {
   const file = `${ROOT}/Music/${t.id}.${extOf(t)}`
   const part = `${file}.part`
   const old = local[t.id]
@@ -209,6 +233,12 @@ export async function downloadTrack(t: ServerTrack, url: string, coverUrl: strin
     cover = `${ROOT}/Covers/${t.id}`
     // без обложки трек всё равно играет — её ошибка не мешает
     await Filesystem.downloadFile({ readTimeout: 60_000, connectTimeout: 15_000, url: coverUrl, path: cover, directory: DIR, recursive: true }).catch(() => (cover = undefined))
+  }
+  // пока качалось, трек удалили с телефона — файл не оставляем и скачанным не считаем
+  if (droppedWhileDownloading.has(t.id)) {
+    await Filesystem.deleteFile({ path: file, directory: DIR }).catch(() => {})
+    if (cover) await Filesystem.deleteFile({ path: cover, directory: DIR }).catch(() => {})
+    return
   }
   local = { ...local, [t.id]: { file, cover, size: t.size, hash: t.hash ?? t.id } }
   writeJson(LOCAL_KEY, local)
@@ -335,6 +365,7 @@ export async function verifyLocal(): Promise<{ checked: number; broken: number }
 
 /** Убрать трек с телефона. onlyHere — человек сам удалил «только на устройстве»: само больше не качаем */
 export async function removeLocal(id: string, onlyHere: boolean) {
+  if (downloadingNow.has(id)) droppedWhileDownloading.add(id)
   const f = local[id]
   if (f) {
     if (f.uri) await MusicStore.remove({ uri: f.uri }).catch(() => {})
@@ -653,6 +684,70 @@ export function mergeIntoMirror(server: string, ch: Changes) {
   }, 1000)
 }
 
+// ---------- несколько аккаунтов на одном телефоне ----------
+// Вышел из аккаунта — его офлайн-библиотека (library.json) переименовывается в library@<id>.json и ждёт, файлы музыки
+// остаются на месте (какой трек в каком файле — в его «отделении» записей, см. lib/accounts.ts). Вернулся — обратно.
+// Удалил профиль с телефона — стираются его файлы музыки, обложки, неотправленное и библиотека
+
+const accountLibrary = (id: string) => `${ROOT}/library@${encodeURIComponent(id)}.json`
+
+/** Перед уходом из аккаунта: дописать библиотеку, если запись ещё ждёт, и убрать её в «отделение» аккаунта */
+export async function stashLibrary(id: string) {
+  if (saveTimer) {
+    clearTimeout(saveTimer)
+    saveTimer = null
+    if (Object.keys(mirror.tracks).length)
+      await Filesystem.writeFile({ path: `${ROOT}/${LIBRARY_FILE}`, directory: DIR, data: JSON.stringify(mirror), encoding: Encoding.UTF8, recursive: true }).catch(() => {})
+  }
+  await Filesystem.deleteFile({ path: accountLibrary(id), directory: DIR }).catch(() => {})
+  await Filesystem.rename({ from: `${ROOT}/${LIBRARY_FILE}`, to: accountLibrary(id), directory: DIR }).catch(() => {})
+  mirror = { server: '', cursor: 0, tracks: {}, playlists: {}, covers: {} }
+}
+
+/** Вернулись в аккаунт: его библиотека снова — библиотека телефона */
+export async function restoreLibrary(id: string) {
+  await Filesystem.deleteFile({ path: `${ROOT}/${LIBRARY_FILE}`, directory: DIR }).catch(() => {})
+  await Filesystem.rename({ from: accountLibrary(id), to: `${ROOT}/${LIBRARY_FILE}`, directory: DIR }).catch(() => {})
+}
+
+/**
+ * Стереть с телефона всё своё у аккаунта: скачанную музыку и обложки (по его записям «трек → файл»), неотправленное
+ * и его офлайн-библиотеку. На сервере ничего не трогаем
+ */
+export async function deleteAccountFiles(
+  id: string,
+  saved: { local?: string; images?: string; outbox?: string },
+  others: { local?: string | null; images?: string | null; outbox?: string | null }[] = [],
+) {
+  const parse = <T>(raw: string | null | undefined, fallback: T): T => {
+    try {
+      return (raw ? (JSON.parse(raw) as T) : fallback) ?? fallback
+    } catch {
+      return fallback
+    }
+  }
+  const filesOf = (s: { local?: string | null; outbox?: string | null }) => [
+    ...Object.values(parse<Record<string, LocalFile>>(s.local, {})),
+    ...parse<OutboxItem[]>(s.outbox, []),
+  ]
+  // что занято другими аккаунтами на этом телефоне: тот же трек у них лежит в том же файле
+  const busy = new Set<string>()
+  for (const o of others) {
+    for (const f of filesOf(o)) for (const p of [f.uri, f.file, f.cover]) if (p) busy.add(p)
+    for (const p of Object.values(parse<Record<string, string>>(o.images, {}))) busy.add(p)
+  }
+  for (const f of filesOf(saved)) {
+    if (!busy.has(f.uri ?? f.file)) {
+      if (f.uri) await MusicStore.remove({ uri: f.uri }).catch(() => {})
+      else await Filesystem.deleteFile({ path: f.file, directory: DIR }).catch(() => {})
+    }
+    if (f.cover && !busy.has(f.cover)) await Filesystem.deleteFile({ path: f.cover, directory: DIR }).catch(() => {})
+  }
+  for (const path of Object.values(parse<Record<string, string>>(saved.images, {})))
+    if (!busy.has(path)) await Filesystem.deleteFile({ path, directory: DIR }).catch(() => {})
+  await Filesystem.deleteFile({ path: accountLibrary(id), directory: DIR }).catch(() => {})
+}
+
 // ---------- где хранить музыку ----------
 // Две настройки (Настройки → Синхронизация): папка — стандартная или своя; после удаления приложения — не трогать
 // (по умолчанию) или удалить. Android удаляет вместе с приложением только его папку, поэтому:
@@ -809,7 +904,8 @@ export function relocate(busy: (id: string) => boolean, onProgress?: (done: numb
 
 export const queuedPlays = () => readJson<{ trackId: string; at: string }[]>(PLAYS_KEY, [])
 export const queuePlay = (trackId: string, at = new Date().toISOString()) => writeJson(PLAYS_KEY, [...queuedPlays(), { trackId, at }])
-export const clearPlays = (n: number) => writeJson(PLAYS_KEY, queuedPlays().slice(n))
+/** Первые n разобраны; keep — те из них, что ждут (их трек ещё не на сервере): остаются в начале */
+export const clearPlays = (n: number, keep: { trackId: string; at: string }[] = []) => writeJson(PLAYS_KEY, [...keep, ...queuedPlays().slice(n)])
 
 /** Файл с телефона ушёл на сервер — у трека серверный id: меняем его в истории и в очереди прослушиваний */
 export function remapPlays(map: Map<string, string>) {

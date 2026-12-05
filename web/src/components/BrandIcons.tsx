@@ -72,3 +72,39 @@ export function PlayerIcon({ id, size = 28 }: { id: PlayerId; size?: number }) {
     </svg>
   )
 }
+
+export type ScrobbleId = 'listenbrainz' | 'lastfm'
+
+/** Значок сервиса прослушиваний — так же свой: ListenBrainz — оранжевый круг с двумя столбиками, Last.fm — красный с «fm» */
+export function ScrobbleIcon({ id, size = 28 }: { id: ScrobbleId; size?: number }) {
+  return (
+    <svg viewBox="0 0 24 24" width={size} height={size} aria-hidden className="shrink-0">
+      {id === 'listenbrainz' && (
+        <>
+          <circle cx="12" cy="12" r="12" fill="#EB743B" />
+          {/* два столбика разной высоты — как уровни звука */}
+          <rect x="7.6" y="6.5" width="3.4" height="11" rx="1.2" fill="#ffffff" />
+          <rect x="13" y="9.5" width="3.4" height="8" rx="1.2" fill="#ffffff" />
+        </>
+      )}
+      {id === 'lastfm' && (
+        <>
+          <circle cx="12" cy="12" r="12" fill="#D51007" />
+          <text
+            x="12"
+            y="12.6"
+            textAnchor="middle"
+            dominantBaseline="middle"
+            fill="#ffffff"
+            fontSize="10.5"
+            fontWeight="800"
+            fontFamily="'Segoe UI', Inter, Arial, sans-serif"
+            letterSpacing="-0.3"
+          >
+            fm
+          </text>
+        </>
+      )}
+    </svg>
+  )
+}

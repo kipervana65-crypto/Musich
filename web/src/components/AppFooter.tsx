@@ -1,8 +1,7 @@
 import { GitBranch, Heart, Send, X } from 'lucide-react'
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import { infoPage, SUPPORT, type InfoPage, type Page } from '../content/about'
 import { t } from '../i18n'
-import { api } from '../lib/api'
 import { useStore } from '../store'
 import { Modal } from './Dialogs'
 import { Cover, cx, IconBtn } from './ui'
@@ -16,21 +15,10 @@ import { Cover, cx, IconBtn } from './ui'
 export function AppFooter({ className }: { className?: string }) {
   const [info, setInfo] = useState(false)
   const [support, setSupport] = useState(false)
-  // новая версия MUSICH — сервер сам смотрит раз в сутки (выключается в настройках)
-  const online = useStore((s) => s.conn === 'online')
-  const [upd, setUpd] = useState<{ version: string; url: string } | null>(null)
-  useEffect(() => {
-    if (online) api<{ latest: { version: string; url: string } | null }>('/server/update').then((r) => setUpd(r.latest), () => {})
-  }, [online])
   return (
     <>
       <div className={cx('label flex flex-wrap items-center justify-center gap-x-2 gap-y-1 text-ink-muted', className)}>
         <span>MUSICH {__APP_VERSION__}</span>
-        {upd && (
-          <a href={upd.url} target="_blank" rel="noopener noreferrer" className="rounded-full bg-sel px-2 py-0.5 text-on-sel">
-            {t('upd.new', { v: upd.version })}
-          </a>
-        )}
         <span>·</span>
         <button onClick={() => setInfo(true)} className="underline-offset-4 hover:text-ink hover:underline">
           {t('footer.project')}

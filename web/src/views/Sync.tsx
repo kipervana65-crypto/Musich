@@ -3,7 +3,7 @@ import { Modal } from '../components/Dialogs'
 import { Check, ChevronDown, CloudDownload, CloudUpload, Eraser, Heart, Laptop, Monitor, Pause, Play, RefreshCw, Server, Smartphone } from 'lucide-react'
 import { PhoneSheet } from '../components/CollectionControls'
 import { trackCover } from '../lib/covers'
-import { fmtAgo, fmtSize, t as tx } from '../i18n'
+import { fmtAgo, fmtSize, getLang, t as tx } from '../i18n'
 import { usePick } from '../store'
 import { Cover, cx, DotLine, DotNum } from '../components/ui'
 import { PageTitle } from './Library'
@@ -86,7 +86,7 @@ export function Sync() {
                 <Server size={13} strokeWidth={1.6} /> {tx('sync.onServer')}
               </div>
               <div className="flex items-baseline gap-2">
-                <span className="font-dot text-2xl font-black">{tracks.length.toLocaleString()}</span>
+                <span className="font-dot text-2xl font-black">{tracks.length.toLocaleString(getLang())}</span>
                 {up > 0 && (
                   <span title={tx('sync.toServer')} className="flex items-center gap-0.5 font-mono text-xs text-red">
                     <CloudUpload size={12} /> {up}
@@ -101,7 +101,7 @@ export function Sync() {
                 <ChevronDown size={14} />
               </div>
               <div className="flex items-baseline gap-2">
-                <span className="font-dot text-2xl font-black">{onPhone.length.toLocaleString()}</span>
+                <span className="font-dot text-2xl font-black">{onPhone.length.toLocaleString(getLang())}</span>
                 {down > 0 && (
                   <span title={tx('sync.toDevice')} className="flex items-center gap-0.5 font-mono text-xs text-fg">
                     <CloudDownload size={12} /> {down}
@@ -225,7 +225,7 @@ export function Sync() {
  */
 function CleanupDialog({ onClose }: { onClose: () => void }) {
   const { tracks, playlists, plays, loadPlays, freeUpSpace, currentId } = usePick('tracks', 'playlists', 'plays', 'loadPlays', 'freeUpSpace', 'currentId')
-  const [mode, setMode] = useState<'old' | 'notKept'>('old')
+  const [mode, setMode] = useState<'old' | 'notKept' | 'all'>('old')
   const [busy, setBusy] = useState(false)
   useEffect(() => {
     if (plays === null) void loadPlays()
@@ -238,7 +238,7 @@ function CleanupDialog({ onClose }: { onClose: () => void }) {
   }
   const old = Date.now() - 60 * 86_400_000
   const list = tracks.filter(
-    (t) => t.status === 'synced' && t.id !== currentId && !t.liked && !kept.has(t.id) && (mode === 'notKept' || (last.get(t.id) ?? 0) < old),
+    (t) => t.status === 'synced' && t.id !== currentId && (mode === 'all' || (!t.liked && !kept.has(t.id) && (mode === 'notKept' || (last.get(t.id) ?? 0) < old))),
   )
   const mb = list.reduce((a, t) => a + t.sizeMb, 0)
   return (
@@ -246,13 +246,15 @@ function CleanupDialog({ onClose }: { onClose: () => void }) {
       <div className="mb-1 text-lg font-medium">{tx('space.free')}</div>
       <p className="mb-4 text-sm text-muted">{tx('space.freeHint')}</p>
       <div className="mb-4 flex flex-col gap-1.5">
-        {(['old', 'notKept'] as const).map((m) => (
+        {(['old', 'notKept', 'all'] as const).map((m) => (
           <button
             key={m}
             onClick={() => setMode(m)}
             className={cx('rounded-2xl px-4 py-3 text-start text-[15px] transition-colors', mode === m ? 'bg-sel text-on-sel' : 'bg-card-3')}
           >
-            {tx(m === 'old' ? 'space.old' : 'space.notKept')}
+            {tx(m === 'old' ? 'space.old' : m === 'notKept' ? 'space.notKept' : 'space.all')}
+            {/* «всё» — и «Избранное» тоже: иначе оно тут же скачалось бы обратно */}
+            {m === 'all' && <span className={cx('mt-0.5 block text-xs', mode === m ? 'opacity-80' : 'text-muted')}>{tx('space.allHint')}</span>}
           </button>
         ))}
       </div>
@@ -265,10 +267,10 @@ function CleanupDialog({ onClose }: { onClose: () => void }) {
           disabled={!list.length || busy}
           onClick={async () => {
             setBusy(true)
-            await freeUpSpace(list.map((t) => t.id))
+            await freeUpSpace(list.map((t) => t.id), { stopKeep: mode === 'all' })
             onClose()
           }}
-          className="flex-1 rounded-full bg-sel py-3 text-sm text-on-sel disabled:opacity-40"
+          className="flex-1 rounded-full bg-sel px-3 py-3 text-sm leading-tight text-on-sel disabled:opacity-40"
         >
           {tx('space.go')}
         </button>

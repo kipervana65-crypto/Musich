@@ -86,4 +86,6 @@
     <!-- музыка играет со свёрнутым приложением: сервис шторки (плагин media-session) — фоновое воспроизведение -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
+    <!-- уведомление «Вышла новая версия» (UpdateWorker); Android 13+ спрашивает разрешение -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 </manifest>

@@ -225,7 +225,7 @@ export default function App() {
         </header>
 
         {/* на телефоне снизу поверх списка — плеер и меню: последние строки докручиваются из-под них */}
-        <main ref={mainRef} className={cx('min-h-0 flex-1 overflow-y-auto px-4 pt-2 md:pt-6 md:pb-4', hasTrack ? 'pb-[150px]' : 'pb-[84px]')}>
+        <main ref={mainRef} className={cx('min-h-0 flex-1 overflow-y-auto px-4 pt-2 md:pt-6 md:pb-4', hasTrack ? 'pb-[180px]' : 'pb-[84px]')}>
           {/* key — новая вкладка мягко проявляется, а не подменяется рывком */}
           <div key={view} className="view-in">
             {/* сначала наверх, потом вкладка сама вернёт свою прокрутку (альбомы, артисты): сброс — первым ребёнком,

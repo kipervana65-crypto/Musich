@@ -1,6 +1,9 @@
 <?xml version='1.0' encoding='utf-8'?>
 <resources>
     <string name="playback_channel">Playback</string>
+    <string name="update_channel">Updates</string>
+    <string name="update_title">MUSICH %1$s is out</string>
+    <string name="update_text">Tap to download — your music and settings stay</string>
     <string name="np_prev">Previous</string>
     <string name="np_play">Play</string>
     <string name="np_pause">Pause</string>

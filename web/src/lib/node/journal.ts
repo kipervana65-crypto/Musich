@@ -202,6 +202,21 @@ export function renumber() {
   write(NEXT_KEY, list.length + 1)
 }
 
+/** Файл с телефона сервер не принял (409, 413…): события про этот трек не уйдут, пока он не отправлен, а sendable
+ *  стоит на первом же из них — и всё, что после, тоже не уходит. Переносим их в конец (между собой порядок тот же),
+ *  остальное уходит. Новый порядок — с новым узлом и номерами с 1, как в renumber: старые номера уже могли дойти до сервера */
+export function deferBlocked(blocked: (trackId: string) => boolean) {
+  const list = pending()
+  const hit = (e: JournalEvent) => {
+    const v = e.value as { track?: string; after?: string | null } | undefined
+    return blocked(e.key) || (typeof v?.track === 'string' && blocked(v.track)) || (typeof v?.after === 'string' && blocked(v.after))
+  }
+  const first = list.findIndex(hit)
+  if (first < 0 || list.slice(first).every(hit)) return
+  write(JOURNAL_KEY, [...list.filter((e) => !hit(e)), ...list.filter(hit)])
+  renumber()
+}
+
 /** Убрать события про треки, которых больше нет (файл с телефона сервер не принял, трек удалили до отправки) —
  *  иначе sendable так и стоял бы перед ними */
 export function prune(gone: (trackId: string) => boolean) {

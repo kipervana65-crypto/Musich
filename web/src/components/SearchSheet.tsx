@@ -7,8 +7,9 @@ import { usePick, useStore } from '../store'
 import { matcher } from '../views/Library'
 import { TrackRow } from './TrackRow'
 import { Cover, IconBtn } from './ui'
+import { isHost } from '../mode'
 
-const OnlineCatalog = import.meta.env.MODE === 'device' ? lazy(() => import('./OnlineCatalog')) : null
+const OnlineCatalog = !isHost ? lazy(() => import('./OnlineCatalog')) : null
 
 /**
  * Поиск на телефоне — отдельным окном на весь экран: поле сверху, «Назад» слева; ниже — найденные артисты,

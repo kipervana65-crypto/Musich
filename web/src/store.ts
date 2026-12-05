@@ -95,6 +95,7 @@ export interface UiPrefs {
   start: View
   cols: Record<TrackCol, boolean>
   motion: boolean
+  coverTint: boolean // фон большого плеера — в цвет обложки играющего трека
   saver: SaverMode // «Экономия заряда» (только на телефоне)
 }
 export type SaverMode = 'auto' | 'on' | 'off'
@@ -104,7 +105,7 @@ const UI_DEFAULTS: UiPrefs = {
   nav: isHost ? ['home', 'library', 'albums', 'artists', 'history', 'sync', 'settings'] : ['home', 'library', 'sync', 'settings'],
   side: ['home', 'library', 'albums', 'artists', 'history', 'sync', 'settings', ...(isHost ? (['trash'] as const) : [])],
   hidden: { album: [], artist: [], playlist: [] },
-  font: 'auto', glass: 0, scale: 100, start: 'home', cols: { album: true, year: false, size: true, duration: true, added: false }, motion: true, saver: 'auto' }
+  font: 'auto', glass: 0, scale: 100, start: 'home', cols: { album: true, year: false, size: true, duration: true, added: false }, motion: true, coverTint: true, saver: 'auto' }
 const loadUi = (): UiPrefs => {
   try {
     const stored = localStorage.getItem(UI_KEY)
@@ -222,7 +223,7 @@ export const EQ_PRESETS: { id: 'flat' | 'bass' | 'vocal' | 'treble' | 'night'; g
   { id: 'night', gains: [3, 1, 0, -2, -5] },
 ]
 
-interface State {
+export interface State {
   lang: Lang
   account: Account
   saveAccount: (patch: Partial<Account>) => void
@@ -308,6 +309,7 @@ interface State {
   locked: boolean // телефон с PIN-кодом: экран ввода поверх всего
   hasPin: boolean
   unlock: (pin: string) => Promise<boolean>
+  unlockBio: () => Promise<boolean> // отпечаток или лицо вместо PIN (если включено в «Защите»)
   setPinCode: (pin: string | null) => Promise<void>
   openProfileSetup: () => void
   backToConnect: () => void
@@ -383,6 +385,7 @@ interface State {
   prevTrack: () => void // предыдущий трек, без «в первые 3 секунды — в начало» (свайп обложки)
   playNext: (id: string) => void
   addToQueue: (id: string) => void
+  jumpTo: (id: string) => void // играть трек из «Дальше»: пропущенные до него уходят, играющий — в «сыгранное»
   removeFromQueue: (id: string) => void // убрать из того, что сыграет дальше
   moveInQueue: (from: number, to: number) => void // переставить в том, что сыграет дальше (номера — как в upcoming)
   setFullPlayer: (v: boolean) => void
@@ -435,7 +438,7 @@ interface State {
   syncNow: () => void
   pauseSync: () => void // телефон: «Остановить» — после текущих файлов ничего больше не качаем и не отправляем
   resumeSync: () => void // «Продолжить»
-  checkSync: () => Promise<void> // «Проверить»: скачанное на месте и целое, пропавшее — заново
+  checkSync: (silent?: boolean) => Promise<void> // скачанное на месте и целое, пропавшее — заново; silent — сообщить, только если что-то пропало
   pullChanges: () => Promise<void> // забрать изменения с сервера сразу, не дожидаясь опроса
   rescan: () => Promise<void>
   addMusicFolder: (path: string, userId?: string) => Promise<boolean> // false — не добавили (дубль, пересечение, ошибка); userId — чья (по умолчанию своя)
@@ -586,6 +589,11 @@ async function rememberNode(d: DeviceModule) {
   } catch {
     /* не запомним — будем ходить по домену */
   }
+}
+
+/** Домашний адрес сервера поменяли в настройках — перечитать его список (телефон; на сервере ничего не делает) */
+export async function refreshHomeRoute() {
+  if (dev) await rememberNode(dev)
 }
 
 /**
@@ -1532,7 +1540,7 @@ export const useStore = create<State>((set, get) => {
   const onPower = (p: Power) => {
     const was = get().power
     if (!isHost && was.visible && !p.visible) hiddenAt = Date.now()
-    if (!isHost && !was.visible && p.visible && get().hasPin && hiddenAt && Date.now() - hiddenAt > 30_000) set({ locked: true })
+    if (!isHost && !was.visible && p.visible && pinCode.hasLock() && hiddenAt && Date.now() - hiddenAt > 30_000) set({ locked: true })
     const saving = savingOf(get().ui, p)
     set({ power: { ...p, saving } })
     applySaver(saving)
@@ -1745,6 +1753,18 @@ export const useStore = create<State>((set, get) => {
       route: getApiBase() !== server ? 'home' : isDomainUrl(server) ? 'domain' : 'direct',
     }
   }
+  // Проверка скачанного — сама: после удачной синхронизации, не чаще раза в сутки и молча (сообщение — только если
+  // файлы пропали или побились; их скачает следующая синхронизация). Кнопки «Проверить» больше нет
+  const VERIFY_KEY = 'musich-verified-at'
+  const autoVerify = () => {
+    try {
+      if (Date.now() - Number(localStorage.getItem(VERIFY_KEY) ?? 0) < 86_400_000) return
+      localStorage.setItem(VERIFY_KEY, String(Date.now()))
+    } catch {
+      return
+    }
+    void get().checkSync(true)
+  }
   const markSeen = async (done = false) => {
     const id = dev?.savedDeviceId()
     if (!id) return registerDevice()
@@ -1933,6 +1953,7 @@ export const useStore = create<State>((set, get) => {
       if (failed) get().toast(t('dev.dlFailed', { n: failed }), 'error')
       if (failedUp) get().toast(t('dev.upLater'), 'error')
       await markSeen(!failed && !failedUp)
+      if (!failed && !failedUp) autoVerify()
     } finally {
       syncing = false
       set({ syncInfo: { ...get().syncInfo, running: false } })
@@ -2048,7 +2069,8 @@ export const useStore = create<State>((set, get) => {
     set({
       currentId: id,
       position: resumeFrom(id),
-      history: currentId && currentId !== id ? [...history.slice(-19), currentId] : history,
+      // сыгранное за сеанс — в окне очереди видно всё; храним последние 200
+      history: currentId && currentId !== id ? [...history.slice(-199), currentId] : history,
     })
     syncAudio()
   }
@@ -2290,10 +2312,18 @@ export const useStore = create<State>((set, get) => {
     standalone: false,
     binding: false,
     mergePending: !isHost && loadFlag(MERGE_KEY),
-    locked: !isHost && pinCode.hasPin(),
+    locked: !isHost && pinCode.hasLock(),
     hasPin: !isHost && pinCode.hasPin(),
     unlock: async (pin) => {
       const ok = await pinCode.checkPin(pin)
+      if (ok) set({ locked: false })
+      return ok
+    },
+    unlockBio: async () => {
+      const bio = await import('./lib/biometric')
+      if (!bio.bioEnabled()) return false
+      // без PIN запасной вход — блокировка телефона (иначе отменил окно — и не войти)
+      const ok = await bio.bioVerify(t('bio.prompt'), t('bio.usePin'), !pinCode.hasPin())
       if (ok) set({ locked: false })
       return ok
     },
@@ -2582,6 +2612,15 @@ export const useStore = create<State>((set, get) => {
       set({ conn: 'connect' })
     },
     logout: async () => {
+      // своя запись в «Устройствах» уходит вместе со входом, иначе после выхода она висит в списке навсегда.
+      // Войдёшь снова — устройство зарегистрируется заново
+      const own = isHost ? ls.get(WEB_DEV) : dev?.savedDeviceId()
+      if (own) await api(`/devices/${own}`, { method: 'DELETE' }).catch(() => {})
+      if (isHost) ls.set(WEB_DEV, '')
+      else {
+        dev?.saveDeviceId(null)
+        setDeviceId(null)
+      }
       await api('/auth/logout', { method: 'POST' }).catch(() => {})
       signedOut('login')
     },
@@ -2742,6 +2781,19 @@ export const useStore = create<State>((set, get) => {
       set({ upNext: [...get().upNext.filter((x) => x !== id), id] })
       get().toast(t('toast.queueEnd'))
     },
+    jumpTo: (id) => {
+      // нажали трек ниже в «Дальше»: играющий и всё между ним и нажатым считаются пройденными — не пропадают,
+      // а уходят в «сыгранное» (серые сверху) в том же порядке; дальше играет нажатый
+      const s = get()
+      const up = upcoming(s, Infinity, false)
+      const k = up.indexOf(id)
+      if (k < 0) return get().play(id, s.queue, s.queueName)
+      const skipped = up.slice(0, k)
+      const gone = new Set(skipped)
+      set({ upNext: s.upNext.filter((x) => x !== id && !gone.has(x)) })
+      get().play(id, s.queue, s.queueName) // играющий уходит в историю здесь
+      if (skipped.length) set({ history: [...get().history, ...skipped].slice(-200) })
+    },
     removeFromQueue: (id) => {
       const s = get()
       // из ручной очереди — просто убрать; из основного порядка — закрепляем порядок уже без этого трека
@@ -2753,12 +2805,15 @@ export const useStore = create<State>((set, get) => {
     },
     moveInQueue: (from, to) => {
       const s = get()
-      const list = upcoming(s, Infinity)
+      const list = upcoming(s, Infinity, false)
       if (from === to || !list[from] || to < 0 || to >= list.length) return
       const [id] = list.splice(from, 1)
       list.splice(to, 0, id)
       // переставленный список — теперь и есть порядок: сначала играющий, за ним всё в новом порядке
-      const order = s.currentId ? [s.currentId, ...list] : list
+      // пройденное (до играющего) остаётся в начале, чтобы снова не всплыть в «Дальше»
+      const ids = playOrder(s)
+      const passed = ids.slice(0, Math.max(0, ids.indexOf(s.currentId ?? ''))).filter((x) => !list.includes(x))
+      const order = s.currentId ? [...passed, s.currentId, ...list] : list
       set({ queue: order, upNext: [], ...(s.shuffle ? { shuffleOrder: order } : {}) })
     },
     setFullPlayer: (fullPlayer) => {
@@ -3334,7 +3389,7 @@ export const useStore = create<State>((set, get) => {
       set({ syncInfo: { ...get().syncInfo, paused: false } })
       get().syncNow()
     },
-    checkSync: async () => {
+    checkSync: async (silent = false) => {
       if (!dev || get().syncInfo.checking) return
       set({ syncInfo: { ...get().syncInfo, checking: true } })
       try {
@@ -3342,7 +3397,7 @@ export const useStore = create<State>((set, get) => {
         // статусы треков (скачан / нет) — заново по списку скачанного
         set({ tracks: get().tracks.map((x) => ({ ...x, status: statusOf(x.id) })) })
         updateSyncInfo()
-        get().toast(broken ? t('sync.checkBroken', { n: broken }) : t('sync.checkOk', { n: checked }), broken ? 'error' : 'ok')
+        if (broken || !silent) get().toast(broken ? t('sync.checkBroken', { n: broken }) : t('sync.checkOk', { n: checked }), broken ? 'error' : 'ok')
         if (broken) scheduleSync()
       } finally {
         set({ syncInfo: { ...get().syncInfo, checking: false } })
@@ -3774,10 +3829,12 @@ export const previousId = (s: State): string | null => {
 }
 
 /** Что сыграет дальше: ручная очередь, потом основной порядок после текущего */
-export const upcoming = (s: State, n = 8) => {
+/** Что сыграет дальше. wrap — с хвостом «по кругу» (после конца — начало): для воспроизведения; для показа «Дальше»
+ *  круг не нужен — пройденное там всплывало снова в конце */
+export const upcoming = (s: State, n = 8, wrap = true) => {
   const ids = playOrder(s)
   const i = ids.indexOf(s.currentId ?? '')
-  const rest = [...ids.slice(i + 1), ...ids.slice(0, Math.max(0, i))]
+  const rest = wrap ? [...ids.slice(i + 1), ...ids.slice(0, Math.max(0, i))] : ids.slice(i + 1)
   return [...s.upNext, ...rest.filter((id) => !s.upNext.includes(id) && id !== s.currentId)].slice(0, n)
 }
 

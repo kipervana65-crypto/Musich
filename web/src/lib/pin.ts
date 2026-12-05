@@ -31,3 +31,23 @@ export async function checkPin(pin: string): Promise<boolean> {
   const s = read()
   return !s || (await digest(s.salt, pin)) === s.hash
 }
+
+// Отпечаток или лицо (Настройки → Устройство → Защита) — работает и без PIN: тогда запасной вход — блокировка телефона
+const BIO_KEY = 'musich-bio'
+export const bioEnabled = () => {
+  try {
+    return localStorage.getItem(BIO_KEY) === '1'
+  } catch {
+    return false
+  }
+}
+export const setBioEnabled = (on: boolean) => {
+  try {
+    if (on) localStorage.setItem(BIO_KEY, '1')
+    else localStorage.removeItem(BIO_KEY)
+  } catch {
+    /* не запомним — останется вход по PIN */
+  }
+}
+/** Защита вообще есть: PIN или отпечаток — тогда при запуске и после фона экран блокировки */
+export const hasLock = () => hasPin() || bioEnabled()

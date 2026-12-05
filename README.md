@@ -28,26 +28,22 @@ MUSICH хранит твою коллекцию на твоём сервере �
 
 <table>
 <tr>
-<td align="center" width="25%">
-<h3>🖥 Сервер для Windows</h3>
-Установщик: нажал «Далее» — и всё работает.<br>Без Docker и без командной строки.<br><br>
-<a href="https://github.com/rozev-and/Musich/releases/latest/download/MUSICH-Setup.exe"><img src="https://img.shields.io/badge/%D0%A1%D0%BA%D0%B0%D1%87%D0%B0%D1%82%D1%8C_.exe-0078D4?style=for-the-badge&logo=windows&logoColor=white" alt="Скачать для Windows"></a>
-</td>
-<td align="center" width="25%">
-<h3>🐳 Сервер</h3>
-Linux, NAS, Raspberry Pi —<br>одной командой в Docker.<br><br>
-<a href="#сервер-в-docker"><img src="https://img.shields.io/badge/Docker-%D0%BE%D0%B1%D1%80%D0%B0%D0%B7-2496ED?style=for-the-badge&logo=docker&logoColor=white" alt="Docker"></a>
-</td>
-<td align="center" width="25%">
-<h3>💻 Приложение для ПК</h3>
-Своя копия музыки на ноутбуке,<br>играет без интернета.<br><br>
-<a href="https://github.com/rozev-and/Musich/releases/latest/download/MUSICH-PC-Setup.exe"><img src="https://img.shields.io/badge/%D0%A1%D0%BA%D0%B0%D1%87%D0%B0%D1%82%D1%8C_.exe-5C2D91?style=for-the-badge&logo=windows&logoColor=white" alt="Скачать приложение для ПК"></a>
-</td>
-<td align="center" width="25%">
-<h3>📱 Android</h3>
-Своя копия музыки на телефоне,<br>играет без интернета.<br><br>
-<a href="https://github.com/rozev-and/Musich/releases/latest/download/MUSICH.apk"><img src="https://img.shields.io/badge/%D0%A1%D0%BA%D0%B0%D1%87%D0%B0%D1%82%D1%8C_.apk-3DDC84?style=for-the-badge&logo=android&logoColor=white" alt="Скачать APK"></a><br><sub>Google Play — скоро</sub>
-</td>
+<th width="25%">Сервер для Windows</th>
+<th width="25%">Сервер в Docker</th>
+<th width="25%">Приложение для ПК</th>
+<th width="25%">Android</th>
+</tr>
+<tr>
+<td align="center"><sub>Установщик, без командной строки</sub></td>
+<td align="center"><sub>Linux, NAS, Raspberry Pi</sub></td>
+<td align="center"><sub>Музыка на ноутбуке без интернета</sub></td>
+<td align="center"><sub>Музыка на телефоне без интернета</sub></td>
+</tr>
+<tr>
+<td align="center"><a href="https://github.com/rozev-and/Musich/releases/latest/download/MUSICH-Setup.exe"><img src="https://img.shields.io/badge/%D0%A1%D0%BA%D0%B0%D1%87%D0%B0%D1%82%D1%8C_.exe-0078D4?style=for-the-badge&logo=windows&logoColor=white" alt="Скачать сервер для Windows" height="28"></a></td>
+<td align="center"><a href="#сервер-в-docker"><img src="https://img.shields.io/badge/%D0%97%D0%B0%D0%BF%D1%83%D1%81%D1%82%D0%B8%D1%82%D1%8C-2496ED?style=for-the-badge&logo=docker&logoColor=white" alt="Запустить в Docker" height="28"></a></td>
+<td align="center"><a href="https://github.com/rozev-and/Musich/releases/latest/download/MUSICH-PC-Setup.exe"><img src="https://img.shields.io/badge/%D0%A1%D0%BA%D0%B0%D1%87%D0%B0%D1%82%D1%8C_.exe-5C2D91?style=for-the-badge&logo=windows&logoColor=white" alt="Скачать приложение для ПК" height="28"></a></td>
+<td align="center"><a href="https://github.com/rozev-and/Musich/releases/latest/download/MUSICH.apk"><img src="https://img.shields.io/badge/%D0%A1%D0%BA%D0%B0%D1%87%D0%B0%D1%82%D1%8C_.apk-3DDC84?style=for-the-badge&logo=android&logoColor=white" alt="Скачать APK" height="28"></a></td>
 </tr>
 </table>
 

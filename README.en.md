@@ -28,26 +28,22 @@ MUSICH keeps your collection on your own server or PC, and nobody gets to edit i
 
 <table>
 <tr>
-<td align="center" width="25%">
-<h3>🖥 Server for Windows</h3>
-An installer: click “Next” and it just works.<br>No Docker, no command line.<br><br>
-<a href="https://github.com/rozev-and/Musich/releases/latest/download/MUSICH-Setup.exe"><img src="https://img.shields.io/badge/Download_.exe-0078D4?style=for-the-badge&logo=windows&logoColor=white" alt="Download for Windows"></a>
-</td>
-<td align="center" width="25%">
-<h3>🐳 Server</h3>
-Linux, NAS, Raspberry Pi —<br>one Docker command.<br><br>
-<a href="#server-in-docker"><img src="https://img.shields.io/badge/Docker-image-2496ED?style=for-the-badge&logo=docker&logoColor=white" alt="Docker"></a>
-</td>
-<td align="center" width="25%">
-<h3>💻 PC app</h3>
-Your own copy of the music on your laptop,<br>plays offline.<br><br>
-<a href="https://github.com/rozev-and/Musich/releases/latest/download/MUSICH-PC-Setup.exe"><img src="https://img.shields.io/badge/Download_.exe-5C2D91?style=for-the-badge&logo=windows&logoColor=white" alt="Download the PC app"></a>
-</td>
-<td align="center" width="25%">
-<h3>📱 Android</h3>
-Your own copy of the music,<br>plays without internet.<br><br>
-<a href="https://github.com/rozev-and/Musich/releases/latest/download/MUSICH.apk"><img src="https://img.shields.io/badge/Download_.apk-3DDC84?style=for-the-badge&logo=android&logoColor=white" alt="Download APK"></a><br><sub>Google Play — soon</sub>
-</td>
+<th width="25%">Server for Windows</th>
+<th width="25%">Server in Docker</th>
+<th width="25%">PC app</th>
+<th width="25%">Android</th>
+</tr>
+<tr>
+<td align="center"><sub>Installer, no command line</sub></td>
+<td align="center"><sub>Linux, NAS, Raspberry Pi</sub></td>
+<td align="center"><sub>Your music on a laptop, offline</sub></td>
+<td align="center"><sub>Your music on the phone, offline</sub></td>
+</tr>
+<tr>
+<td align="center"><a href="https://github.com/rozev-and/Musich/releases/latest/download/MUSICH-Setup.exe"><img src="https://img.shields.io/badge/Download_.exe-0078D4?style=for-the-badge&logo=windows&logoColor=white" alt="Download the Windows server" height="28"></a></td>
+<td align="center"><a href="#server-in-docker"><img src="https://img.shields.io/badge/Run-2496ED?style=for-the-badge&logo=docker&logoColor=white" alt="Run in Docker" height="28"></a></td>
+<td align="center"><a href="https://github.com/rozev-and/Musich/releases/latest/download/MUSICH-PC-Setup.exe"><img src="https://img.shields.io/badge/Download_.exe-5C2D91?style=for-the-badge&logo=windows&logoColor=white" alt="Download the PC app" height="28"></a></td>
+<td align="center"><a href="https://github.com/rozev-and/Musich/releases/latest/download/MUSICH.apk"><img src="https://img.shields.io/badge/Download_.apk-3DDC84?style=for-the-badge&logo=android&logoColor=white" alt="Download APK" height="28"></a></td>
 </tr>
 </table>
 

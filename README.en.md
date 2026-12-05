@@ -34,12 +34,6 @@ MUSICH keeps your collection on your own server or PC, and nobody gets to edit i
 <th width="25%">Android</th>
 </tr>
 <tr>
-<td align="center"><sub>Installer, no command line</sub></td>
-<td align="center"><sub>Linux, NAS, Raspberry Pi</sub></td>
-<td align="center"><sub>Your music on a laptop, offline</sub></td>
-<td align="center"><sub>Your music on the phone, offline</sub></td>
-</tr>
-<tr>
 <td align="center"><a href="https://github.com/rozev-and/Musich/releases/latest/download/MUSICH-Setup.exe"><img src="https://img.shields.io/badge/Download_.exe-0078D4?style=for-the-badge&logo=windows&logoColor=white" alt="Download the Windows server" height="28"></a></td>
 <td align="center"><a href="#server-in-docker"><img src="https://img.shields.io/badge/Run-2496ED?style=for-the-badge&logo=docker&logoColor=white" alt="Run in Docker" height="28"></a></td>
 <td align="center"><a href="https://github.com/rozev-and/Musich/releases/latest/download/MUSICH-PC-Setup.exe"><img src="https://img.shields.io/badge/Download_.exe-5C2D91?style=for-the-badge&logo=windows&logoColor=white" alt="Download the PC app" height="28"></a></td>

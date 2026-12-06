@@ -1,4 +1,5 @@
-import { directDiskSupported, diskConnected, diskRecords, diskRecord, availableDiskRecord, diskServerTrack, diskStream, refreshDiskTracks, uploadDisk, removeDisk, isDiskTrack, updateDiskDuration } from './lib/direct-disk'
+import { directDiskSupported, diskConnected, diskStatus, diskRecords, diskRecord, diskCopyForLocal, rememberDiskCopy, availableDiskRecord, diskServerTrack, diskStream, refreshDiskTracks, uploadDisk, removeDisk, isDiskTrack, updateDiskDuration } from './lib/direct-disk'
+import { uploadLocalTracks, type LocalUploadProgress } from './lib/upload-local'
 import type { StorageTarget } from './types'
 import { create } from 'zustand'
 import { catalogTrackMatches, catalogTrackOnDevice, type CatalogEntry } from './lib/audset'
@@ -439,6 +440,9 @@ export interface State {
   uploadFiles: (files: File[]) => Promise<void>
   forgetDevice: (id: string) => Promise<void>
   refreshDirectDisk: () => Promise<void>
+  diskUpload: (LocalUploadProgress & { running: boolean; cancelRequested: boolean; current?: string }) | null
+  uploadDownloadedToDisk: () => Promise<void>
+  stopDiskUpload: () => void
   syncNow: () => void
   pauseSync: () => void // телефон: «Остановить» — после текущих файлов ничего больше не качаем и не отправляем
   resumeSync: () => void // «Продолжить»
@@ -1488,6 +1492,7 @@ export const useStore = create<State>((set, get) => {
         }
         if (diskConnected()) {
           const saved = await uploadDisk(await dev!.trackUri(existing.id), existing)
+          rememberDiskCopy(existing.id, saved, dev!.localHash(existing.id))
           mergeDiskTracks()
           if (storage === 'cloud') {
             await dev!.removeLocal(existing.id, true)
@@ -1932,14 +1937,23 @@ export const useStore = create<State>((set, get) => {
     }
     const ex = d.excluded()
     // скачанный трек, который на сервере прошили (другой отпечаток), качаем заново — id у него прежний
-    const stale = (id: string) => d.isLocal(id) && d.localHash(id) !== (d.mirrorTrack(id)?.hash ?? diskRecord(id)?.hash ?? id)
+    const stale = (id: string) => d.isLocal(id) && !diskCopyForLocal(id, d.localHash(id)) && d.localHash(id) !== (d.mirrorTrack(id)?.hash ?? diskRecord(id)?.hash ?? id)
     return [...want].filter((id) => !ex.has(id) && (!d.isLocal(id) || stale(id)) && (!!d.mirrorTrack(id) || !!diskRecord(id)))
   }
 
   const mergeDiskTracks = () => {
     if (!directDiskSupported || !dev) return
     const old = new Map(get().tracks.map(track => [track.id, track]))
-    const records = diskRecords().filter(record => availableDiskRecord(record) || dev!.isLocal(record.id))
+    const linked = new Set<string>()
+    const base = get().tracks.filter(track => !isDiskTrack(track.id)).map(track => {
+      const copy = diskCopyForLocal(track.id, dev!.isLocal(track.id) ? dev!.localHash(track.id) : undefined)
+      if (copy) {
+        linked.add(copy.id)
+        return { ...track, cloud: 'yandex' as const, directDisk: { account: copy.account, path: copy.path } }
+      }
+      return track.directDisk ? { ...track, directDisk: undefined, cloud: dev!.mirrorTrack(track.id)?.cloud } : track
+    })
+    const records = diskRecords().filter(record => !linked.has(record.id) && (availableDiskRecord(record) || dev!.isLocal(record.id)))
     const direct = records.map(record => {
       const track = toTrack(diskServerTrack(record))
       const previous = old.get(track.id)
@@ -1950,12 +1964,14 @@ export const useStore = create<State>((set, get) => {
         status: statusOf(record.id),
       }
     })
-    set({ tracks: [...get().tracks.filter(track => !isDiskTrack(track.id)), ...direct].sort(newestFirst) })
+    set({ tracks: [...base, ...direct].sort(newestFirst) })
     refold()
   }
   let directSync: Promise<void> | undefined
+  let bulkDiskUpload: Promise<void> | undefined
   const refreshDirectDisk = (): Promise<void> => {
     if (!directDiskSupported) return Promise.resolve()
+    if (bulkDiskUpload) return bulkDiskUpload
     if (directSync) return directSync
     directSync = (async () => {
       const d = await loadDevice()
@@ -1971,7 +1987,7 @@ export const useStore = create<State>((set, get) => {
           refreshTrack(item.id)
           try {
             const saved = await uploadDisk(await d.trackUri(item.id), outboxTrack(item))
-            await d.settleOutbox(item, diskServerTrack(saved))
+            await d.settleOutbox(d.outboxItem(item.id) ?? item, diskServerTrack(saved))
             applyRenamed([{ track: diskServerTrack(saved), previousId: item.id }])
             mergeDiskTracks()
           } finally {
@@ -1979,17 +1995,18 @@ export const useStore = create<State>((set, get) => {
             refreshTrack(item.id)
           }
         }
-        for (const id of wantedIds().filter(isDiskTrack)) {
+        for (const id of wantedIds().filter(id => !!get().tracks.find(track => track.id === id)?.directDisk)) {
           if (paused()) break
           const record = diskRecord(id)
           if (!record || !availableDiskRecord(record)) continue
           downloading.set(id, 0)
           refreshTrack(id)
           try {
-            await d.downloadTrack(diskServerTrack(record), await diskStream(record), undefined, progress => {
+            await d.downloadTrack({ ...diskServerTrack(record), id }, await diskStream(record), undefined, progress => {
               downloading.set(id, progress)
               refreshProgress(id)
             })
+            if (!isDiskTrack(id)) rememberDiskCopy(id, record, d.localHash(id))
           } finally {
             downloading.delete(id)
             refreshTrack(id)
@@ -2003,6 +2020,62 @@ export const useStore = create<State>((set, get) => {
       }
     })().finally(() => { directSync = undefined })
     return directSync
+  }
+  const uploadDownloadedToDisk = (): Promise<void> => {
+    if (bulkDiskUpload) return bulkDiskUpload
+    if (readOnly()) return Promise.resolve()
+    set({ diskUpload: { total: 0, done: 0, uploaded: 0, skipped: 0, failed: 0, running: true, cancelRequested: false } })
+    bulkDiskUpload = (async () => {
+      const d = await loadDevice()
+      try {
+        for (const item of d.outbox()) if (item.storage === 'cloud') d.setOutboxStorage(item.id, 'both')
+        // Let an existing sync finish before taking ownership of its outbox files.
+        await directSync
+        await refreshDiskTracks()
+        if (!diskConnected()) throw new Error(t('catalog.connectCloud'))
+        if (!(await d.canDownload(get().settings.wifiOnly))) throw new Error(t('disk.uploadNetwork'))
+        const account = diskStatus().account
+        const tracks = get().tracks.filter(track => d.isLocal(track.id) || !!d.outboxItem(track.id))
+        await uploadLocalTracks(tracks, {
+          stop: () => !!get().diskUpload?.cancelRequested || !diskConnected() || diskStatus().account !== account,
+          progress: (value, track) => set({ diskUpload: { ...value, running: true, cancelRequested: !!get().diskUpload?.cancelRequested, current: track?.title } }),
+          upload: async track => {
+            if (uploadingNow.has(track.id)) throw new Error(t('catalog.waitSave'))
+            if (!d.isLocal(track.id) && !d.outboxItem(track.id)) return 'skipped'
+            const copy = diskRecord(track.id)
+            if ((isDiskTrack(track.id) && copy && availableDiskRecord(copy)) || diskCopyForLocal(track.id, d.localHash(track.id))) return 'skipped'
+            uploadingNow.set(track.id, 0)
+            refreshTrack(track.id)
+            try {
+              const saved = await uploadDisk(await d.trackUri(track.id), track)
+              const item = d.outboxItem(track.id)
+              if (item) {
+                // This action always preserves the local file, even for an old cloud-only item.
+                d.setOutboxStorage(item.id, 'both')
+                await d.settleOutbox({ ...item, storage: 'both' }, diskServerTrack(saved))
+                applyRenamed([{ track: diskServerTrack(saved), previousId: item.id }])
+              } else {
+                rememberDiskCopy(track.id, saved, d.localHash(track.id))
+              }
+              mergeDiskTracks()
+              return 'uploaded'
+            } finally {
+              uploadingNow.delete(track.id)
+              refreshTrack(track.id)
+            }
+          },
+        })
+      } catch (error) {
+        const value = get().diskUpload!
+        set({ diskUpload: { ...value, error: errorText(error) } })
+      } finally {
+        const value = get().diskUpload!
+        set({ diskUpload: { ...value, running: false, current: undefined } })
+        mergeDiskTracks()
+        updateSyncInfo()
+      }
+    })().finally(() => { bulkDiskUpload = undefined })
+    return bulkDiskUpload
   }
   if (directDiskSupported) {
     const timer = setInterval(() => {
@@ -3342,7 +3415,7 @@ export const useStore = create<State>((set, get) => {
     deleteFromCloud: async (id) => {
       if (readOnly()) return
       try {
-        if (isDiskTrack(id)) {
+        if (get().tracks.find(track => track.id === id)?.directDisk) {
           const record = diskRecord(id)
           if (!record) return
           await removeDisk(record)
@@ -3360,6 +3433,15 @@ export const useStore = create<State>((set, get) => {
     },
     deleteEverywhere: async (id) => {
       if (readOnly()) return set({ deleteId: null })
+      if (!isDiskTrack(id) && get().tracks.find(track => track.id === id)?.directDisk) {
+        try {
+          const copy = diskRecord(id)
+          if (copy && availableDiskRecord(copy)) await removeDisk(copy)
+        } catch (e) {
+          get().toast(errorText(e), 'error')
+          return
+        }
+      }
       if (isDiskTrack(id)) {
         try {
           const record = diskRecord(id)
@@ -3640,6 +3722,12 @@ export const useStore = create<State>((set, get) => {
       }
     },
     refreshDirectDisk: () => refreshDirectDisk(),
+    diskUpload: null,
+    uploadDownloadedToDisk: () => uploadDownloadedToDisk(),
+    stopDiskUpload: () => {
+      const value = get().diskUpload
+      if (value?.running) set({ diskUpload: { ...value, cancelRequested: true } })
+    },
     syncNow: () => {
       if (diskConnected() && get().standalone) { void get().refreshDirectDisk().catch(e => get().toast(errorText(e), 'error')); return }
       if (!isHost && get().standalone) return get().startBinding()

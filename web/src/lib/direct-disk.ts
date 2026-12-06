@@ -41,6 +41,8 @@ interface NativeDisk {
 const plugin = directDiskSupported ? registerPlugin<NativeDisk>('DirectDisk') : undefined
 const STATUS = 'musich-direct-disk'
 const TRACKS = 'musich-direct-disk-tracks:'
+const COPIES = 'musich-direct-disk-copies:'
+interface DiskCopy { remoteId: string; localHash: string }
 const urls = new Map<string, string>()
 
 const read = <T>(key: string, fallback: T): T => {
@@ -74,7 +76,19 @@ export function diskRecords(): DiskRecord[] {
   return Object.keys(localStorage).filter(key => key.startsWith(TRACKS))
     .flatMap(key => read<DiskRecord[]>(key, []))
 }
-export const diskRecord = (id: string) => diskRecords().find(record => record.id === id)
+export const diskRecord = (id: string) => diskRecords().find(record => record.id === id) ?? diskCopyForLocal(id)
+
+export function diskCopyForLocal(id: string, localHash?: string) {
+  const status = diskStatus()
+  const copy = read<Record<string, DiskCopy>>(COPIES + status.account, {})[id]
+  if (!copy || (localHash !== undefined && copy.localHash !== localHash)) return undefined
+  return diskRecords().find(record => record.id === copy.remoteId && availableDiskRecord(record))
+}
+
+export function rememberDiskCopy(id: string, record: DiskRecord, localHash: string) {
+  const key = COPIES + record.account
+  write(key, { ...read<Record<string, DiskCopy>>(key, {}), [id]: { remoteId: record.id, localHash } })
+}
 
 export function availableDiskRecord(record: DiskRecord) {
   const status = diskStatus()
@@ -109,7 +123,7 @@ export function updateDiskDuration(id: string, duration: number) {
   const record = diskRecord(id)
   if (!record || !Number.isFinite(duration) || duration <= 0) return
   write(TRACKS + record.account, read<DiskRecord[]>(TRACKS + record.account, [])
-    .map(item => item.id === id ? { ...item, duration } : item))
+    .map(item => item.id === record.id ? { ...item, duration } : item))
 }
 
 export async function uploadDisk(uri: string, track: Pick<Track, 'title' | 'artist' | 'album' | 'duration' | 'file' | 'catalogSource'>) {

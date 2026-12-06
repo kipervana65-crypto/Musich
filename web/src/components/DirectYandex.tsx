@@ -4,6 +4,7 @@ import { useStore } from '../store'
 import { confirmDisk, directDiskSupported, disconnectDisk, diskStatus, refreshDiskStatus, startDisk, type DiskStatus } from '../lib/direct-disk'
 
 export function DirectYandex() {
+  const upload = useStore(state => state.diskUpload)
   const [status, setStatus] = useState<DiskStatus>(diskStatus)
   const [clientId, setClientId] = useState(status.clientId)
   const [code, setCode] = useState('')
@@ -37,14 +38,32 @@ export function DirectYandex() {
     {status.connected ? <>
       <p className="text-sm">{status.name}</p>
       <div className="flex flex-wrap gap-3">
-        <button disabled={busy} className="rounded-full bg-sel px-4 py-2 text-sm text-on-sel" onClick={() => void perform(async () => {
+        <button disabled={busy || upload?.running} className="rounded-full bg-sel px-4 py-2 text-sm text-on-sel" onClick={() => void perform(async () => {
           await useStore.getState().refreshDirectDisk()
         })}>{t('int.refresh')}</button>
-        <button disabled={busy} className="rounded-full bg-card-3 px-4 py-2 text-sm" onClick={() => void perform(async () => {
+        <button disabled={busy || upload?.running} className="rounded-full bg-card-3 px-4 py-2 text-sm" onClick={() => void perform(async () => {
           setStatus(await disconnectDisk())
           await useStore.getState().refreshDirectDisk()
           setUrl('')
         })}>{t('scr.disconnect')}</button>
+      </div>
+      <div className="flex flex-col items-start gap-2 border-t border-line pt-3">
+        <button disabled={busy || upload?.running} className="rounded-2xl bg-sel px-4 py-3 text-start text-sm text-on-sel disabled:opacity-40" onClick={() => void useStore.getState().uploadDownloadedToDisk()}>
+          {t('disk.uploadAll')}
+        </button>
+        <p className="text-xs text-muted">{t('disk.uploadHint')}</p>
+        {upload && <div className="flex w-full flex-col gap-2" role="status" aria-live="polite">
+          <p className="text-sm">{t('disk.uploadProgress', { done: upload.done, total: upload.total })}</p>
+          {upload.running && <>
+            <progress className="h-2 w-full accent-current" value={upload.done} max={upload.total || 1} aria-label={t('disk.uploadAll')} />
+            {upload.current && <p className="truncate text-xs text-muted">{upload.current}</p>}
+            <button disabled={upload.cancelRequested} className="self-start rounded-full bg-card-3 px-4 py-2 text-sm disabled:opacity-40" onClick={() => useStore.getState().stopDiskUpload()}>
+              {t(upload.cancelRequested ? 'disk.uploadStopping' : 'disk.uploadStop')}
+            </button>
+          </>}
+          {!upload.running && <p className="text-xs text-muted">{t('disk.uploadResult', { uploaded: upload.uploaded, skipped: upload.skipped, failed: upload.failed })}</p>}
+          {upload.error && <p className="text-xs text-red">{upload.error}</p>}
+        </div>}
       </div>
     </> : <>
       {!editing && !status.pending && <button className="self-start rounded-full bg-sel px-4 py-2 text-sm text-on-sel" onClick={() => setEditing(true)}>{t('scr.connect')}</button>}

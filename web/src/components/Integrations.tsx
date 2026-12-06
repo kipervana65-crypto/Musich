@@ -4,6 +4,8 @@ import { fmtAgo, t, tn, type Key } from '../i18n'
 import { api, getApiBase, mediaUrl, type CompareResult, type IntegrationStatus } from '../lib/api'
 import { usePick } from '../store'
 import { PlayerIcon } from './BrandIcons'
+import { DirectYandex } from './DirectYandex'
+import { CloudStorage } from './CloudStorage'
 import { TelegramTile } from './TelegramIntegration'
 import { Modal } from './Dialogs'
 import { cx, IconBtn } from './ui'
@@ -66,6 +68,8 @@ export function Integrations({ section }: { section: (title: string, children: R
 
   return (
     <>
+      <DirectYandex />
+      {section(t('cloud.title'), <CloudStorage />)}
       {section(
         t('acc.integrations'),
         <>

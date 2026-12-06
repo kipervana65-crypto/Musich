@@ -35,6 +35,7 @@ export declare const pinned: () => Set<string>;
 export declare function pin(ids: string[]): void;
 export declare function warmUp(): Promise<void>;
 export declare const localSrc: (id: string) => string | undefined;
+export declare function localPlaybackSrc(id: string): Promise<string>;
 export declare const localCover: (id: string) => string | undefined;
 export declare function downloadTrack(t: ServerTrack, url: string, coverUrl: string | undefined, onProgress: (p: number) => void): Promise<void>;
 export declare function shareTrack(id: string, fileName: string, text: string, remoteUrl?: string): Promise<boolean>;
@@ -49,6 +50,7 @@ export declare function verifyLocal(): Promise<{
 export declare function removeLocal(id: string, onlyHere: boolean): Promise<void>;
 export declare const usedBytes: () => number;
 export interface OutboxItem {
+    storage?: 'local' | 'cloud' | 'both';
     catalogSource?: string;
     id: string;
     name: string;
@@ -64,12 +66,15 @@ export interface OutboxItem {
     addedAt: string;
 }
 export declare const outbox: () => OutboxItem[];
+export declare function setOutboxStorage(id: string, storage: 'local' | 'cloud' | 'both'): void;
 export declare const isPending: (id: string) => boolean;
+export declare const outboxItem: (id: string) => OutboxItem | undefined;
 export declare const catalogSource: (id: string) => string | undefined;
 export declare const looksLikeAudio: (name: string, mime?: string) => boolean;
 export declare function addFileToOutbox(file: File): Promise<OutboxItem>;
-export declare function addCatalogTrack(url: string, artist: string, title: string, album?: string, onProgress?: (value: number) => void, coverUrl?: string): Promise<OutboxItem>;
+export declare function addCatalogTrack(url: string, artist: string, title: string, album?: string, onProgress?: (value: number) => void, coverUrl?: string, storage?: OutboxItem['storage']): Promise<OutboxItem>;
 export declare function addSharedToOutbox(absPath: string, name: string): Promise<OutboxItem>;
+export declare function trackUri(id: string): Promise<string>;
 export declare function outboxFile(item: OutboxItem): Promise<File>;
 export declare function settleOutbox(item: OutboxItem, t: ServerTrack): Promise<void>;
 export declare function dropOutbox(id: string): Promise<void>;

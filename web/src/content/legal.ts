@@ -43,6 +43,9 @@ export const privacy: Partial<Record<Lang, Page>> = {
         paragraphs: [
           'Только то, что ты включил сам:',
           '• Интеграции (Spotify, YouTube Music, VK и другие) — сервер от твоего имени забирает списки треков. Ключи и токены хранятся на твоём сервере.',
+          '• Яндекс Диск и Google Drive — после подключения сервер отправляет файлы музыки в выбранные хранилища и читает их для воспроизведения и скачивания. Ключи доступа хранятся на сервере. Загруженные файлы остаются на диске после отключения.',
+          '• Прямое подключение Яндекс Диска в Android — телефон обращается к Яндексу для авторизации, загрузки и воспроизведения музыки из папки приложения. Токены доступа хранятся на телефоне в зашифрованном виде с ключом Android Keystore.',
+          '• Прямое подключение Яндекс Диска на ПК — приложение обращается к Яндексу напрямую для входа и работы с музыкой. Токены доступа сохраняются в системном хранилище паролей (Secret Service в Linux, Credential Manager в Windows, Keychain в macOS).',
           '• Telegram — сервер входит в твой аккаунт как ещё одно устройство и хранит этот вход у себя. Он нужен только чтобы забрать музыку из профиля; «Отключить» завершает его и в Telegram.',
           '• Скробблинг (Last.fm, ListenBrainz) — сервер отправляет туда, что и когда ты слушал.',
           '• При поиске артиста в интернете телефон передаёт запрос в Audset. При скачивании телефон обращается к сайту, на котором находится файл.',
@@ -117,6 +120,9 @@ export const privacy: Partial<Record<Lang, Page>> = {
         paragraphs: [
           'Only what you turn on yourself:',
           '• Integrations (Spotify, YouTube Music, VK and others) — the server fetches your track lists on your behalf. Keys and tokens are stored on your server.',
+          '• Yandex Disk and Google Drive — when connected, the server uploads music files to your drives and reads them for playback and downloads. Access tokens stay on the server. Uploaded files remain on the drive after disconnecting.',
+          '• Direct Yandex Disk connection on Android — the phone contacts Yandex to sign in, upload and play music in the app folder. Access tokens are encrypted on the phone with an Android Keystore key.',
+          '• Direct Yandex Disk connection on desktop — the app contacts Yandex directly to sign in and work with music. Access tokens are stored in the system credential store (Secret Service on Linux, Credential Manager on Windows, Keychain on macOS).',
           '• Telegram — the server signs in to your account as one more device and keeps that session. It is used only to fetch the music from your profile; “Disconnect” ends it in Telegram too.',
           '• Scrobbling (Last.fm, ListenBrainz) — the server sends what you listened to and when.',
           '• Online artist searches send your query to Audset. When you download music, your phone contacts the site that hosts the file.',

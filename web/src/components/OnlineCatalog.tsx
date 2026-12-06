@@ -4,7 +4,7 @@ import { t } from '../i18n'
 import { catalogTrackOnDevice, streamUrl, catalogPage, type CatalogEntry, type CatalogPage, type CatalogResult } from '../lib/audset'
 import { useStore } from '../store'
 import { useProgress } from '../lib/pos'
-import { CatalogDownloadButton, DownloadProgress } from './CatalogDownloadButton'
+import { CatalogDownloadButton, DownloadProgress, StorageChoice } from './CatalogDownloadButton'
 import { Cover, cx, IconBtn } from './ui'
 
 type Location = { page: CatalogPage; cursor: string; previous?: string[] }
@@ -18,6 +18,7 @@ function Artwork({ entry, kind, className }: { entry: CatalogEntry; kind: 'artis
 }
 
 export default function OnlineCatalog({ initialQuery, close }: { initialQuery: string; close: () => void }) {
+  const [albumChoice, setAlbumChoice] = useState(false)
   const albumDownload = useStore(s => s.catalogAlbumDownload)
   const audio = useRef<HTMLAudioElement>(null)
   const [preview, setPreview] = useState<CatalogEntry | null>(null)
@@ -139,8 +140,8 @@ export default function OnlineCatalog({ initialQuery, close }: { initialQuery: s
       )}
       {page.kind === 'album' && result && result.entries.length > 0 && (
         <button
-          onClick={() => void useStore.getState().importCatalogAlbum(page.artist, page.album)}
-          disabled={!!albumDownload || catalogBusy || albumDownloaded}
+          onClick={() => setAlbumChoice(true)}
+          disabled={!!albumDownload || catalogBusy}
           className="mb-3 flex items-center justify-center gap-2 rounded-full bg-sel px-4 py-3 text-sm text-on-sel disabled:opacity-50"
         >
           {albumDownload?.id === page.album.id
@@ -209,6 +210,9 @@ export default function OnlineCatalog({ initialQuery, close }: { initialQuery: s
           onError={() => { setPlaying(false); setBuffering(false); useStore.getState().toast(t('catalog.playError'), 'error') }}
         />
       </div>
+      {albumChoice && page.kind === 'album' && <StorageChoice title={page.album.title} downloaded={albumDownloaded}
+        onClose={() => setAlbumChoice(false)}
+        onSelect={target => void useStore.getState().importCatalogAlbum(page.artist, page.album, target)} />}
     </div>
   )
 }

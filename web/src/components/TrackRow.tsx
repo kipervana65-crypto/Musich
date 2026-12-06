@@ -2,6 +2,7 @@ import { Circle, CircleCheck, CloudDownload, Ellipsis, GripVertical, Heart, List
 import { useRef, useState, memo, type CSSProperties, type ReactNode } from 'react'
 import { ArtistLinks } from './ArtistLinks'
 import { menuPosition, TrackMenu } from './FullPlayer'
+import { mediaUrl } from '../lib/api'
 import { isHost } from '../mode'
 import { trackCover } from '../lib/covers'
 import { fmtSize, getLang, t as tx } from '../i18n'
@@ -44,7 +45,7 @@ function TrackRowComponent({
   const cols = useStore((s) => s.ui.cols)
   // проценты загрузки — из своего маленького стора (lib/pos.ts), в списке треков только начало и конец
   const progress = useProgress((p) => p[t.id]) ?? t.progress
-  const unavailable = useStore((s) => !isHost && s.conn !== 'online' && t.status !== 'synced')
+  const unavailable = useStore((s) => !isHost && s.conn !== 'online' && !t.directDisk && t.status !== 'synced')
   const { play, download, askDelete, toggleLike, openScope, toggleSelect } = useStore.getState()
   const [dropHint, setDropHint] = useState<'above' | 'below' | null>(null)
   const [menu, setMenu] = useState<CSSProperties | null>(null)
@@ -150,7 +151,10 @@ function TrackRowComponent({
             <DotBar dots={16} size={3} value={(progress ?? 0) / 100} />
           </div>
         ) : (
-          !isHost && <StatusMark status={t.status} withLabel />
+          <div className="flex flex-col gap-0.5">
+            {!isHost && <StatusMark status={t.status} withLabel />}
+            {t.cloud && <span className="text-xs text-muted">{t.cloud === 'google' ? 'Google Drive' : tx('cloud.yandex')}</span>}
+          </div>
         )}
       </div>
       {(!isHost || moving) && (
@@ -166,8 +170,12 @@ function TrackRowComponent({
         <IconBtn title={tx('common.like')} active={t.liked} onClick={() => toggleLike(t.id)} className="hidden sm:grid">
           <Heart size={16} strokeWidth={1.6} fill={t.liked ? 'currentColor' : 'none'} />
         </IconBtn>
-        {isHost ? null : t.status === 'cloud' ? (
-          <IconBtn title={tx('row.download')} onClick={() => download(t.id)} className="hidden sm:grid">
+        {isHost ? t.cloud && (
+          <a download={t.file} href={mediaUrl(`/tracks/${t.id}/file`, t.hash) + '&cloud=1'} title={tx('row.download')} aria-label={tx('row.download')} className="grid h-9 w-9 place-items-center">
+            <CloudDownload size={16} />
+          </a>
+        ) : t.status === 'cloud' ? (
+          <IconBtn title={tx('row.download')} onClick={() => download(t.id)}>
             <CloudDownload size={16} strokeWidth={1.6} />
           </IconBtn>
         ) : (

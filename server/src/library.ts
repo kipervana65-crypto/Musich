@@ -1,3 +1,4 @@
+import { activeCopies, type Provider } from './cloud.ts'
 import { createHash, randomUUID } from 'node:crypto'
 import { constants, existsSync, readdirSync } from 'node:fs'
 import { copyFile, link, mkdir, readdir, readFile, rename, rm, stat, unlink, writeFile } from 'node:fs/promises'
@@ -14,6 +15,7 @@ import { audioFormat, hasArtist, hashFile, IMAGE_EXT, readFileTags, replaceArtis
 export type TrackStatus = 'available' | 'deleted'
 
 export interface Track {
+  cloud?: Provider
   id: string
   title: string
   artist: string
@@ -148,6 +150,7 @@ export interface DirListing {
 // ---- строки базы ----
 
 interface TrackRow {
+  cloud?: Provider
   id: string
   title: string
   artist: string
@@ -221,6 +224,7 @@ interface DeviceRow {
 
 const TRACK_SELECT = `
   SELECT t.*, l.liked_at AS liked_at,
+    (SELECT provider FROM (${activeCopies} AND c.track_id=t.id AND c.hash=t.hash) LIMIT 1) AS cloud,
     (t.tag_cover_mime IS NOT NULL OR EXISTS (
       SELECT 1 FROM covers c WHERE c.user_id = t.user_id AND c.deleted = 0
         AND ((c.kind = 'track' AND c.key = t.id) OR (c.kind = 'album' AND c.key = t.album))
@@ -249,6 +253,7 @@ function toTrack(r: TrackRow): Track {
     size: r.size,
     format: r.format,
     fileName: r.file_name,
+    ...(r.cloud ? { cloud: r.cloud } : {}),
     hasCover: r.status === 'available' && !!r.has_cover,
     liked: r.liked_at != null,
     ...(r.liked_at != null ? { likedAt: r.liked_at } : {}),
@@ -667,6 +672,20 @@ export class Library {
     const r = this.trackRow(id)
     if (!r || r.user_id !== userId || r.status !== 'available' || !r.path) return undefined
     return existsSync(r.path) ? { path: r.path, size: r.size, format: r.format } : undefined
+  }
+
+  /** Убираем серверный файл после подтверждённой облачной записи, сохраняя медиатеку. */
+  evictCloudCopy(user: string, id: string): Promise<void> {
+    return this.withLock(id, async () => {
+      const t = this.availableTrack(user, id)
+      if (!t.cloud) throw badRequest('Облачная копия ещё не сохранена')
+      const file = this.trackFile(user, id)
+      if (file) await rm(file.path, { force: true })
+      tx(this.db, () => {
+        this.db.prepare('UPDATE tracks SET path=NULL, seq=? WHERE user_id=? AND id=?').run(nextSeq(this.db), user, id)
+        this.db.prepare('DELETE FROM cloud_staging WHERE user_id=? AND track_id=?').run(user, id)
+      })
+    })
   }
 
   /** Временная папка для загрузок — внутри папки загрузок пользователя, чтобы перенос файла был атомарным */
@@ -1269,6 +1288,9 @@ export class Library {
   /** Файла трека больше нет в папке (удалили с диска мимо MUSICH) — убираем из библиотеки; вернётся файл — скан вернёт и трек */
   forgetMissing(path: string) {
     tx(this.db, () => {
+      // Облачная копия остаётся доступной даже после отключения локального диска.
+      this.db.prepare(`UPDATE tracks SET path=NULL, seq=? WHERE path=? AND status='available'
+        AND EXISTS (SELECT 1 FROM cloud_files c WHERE c.track_id=tracks.id AND c.hash=tracks.hash AND c.ready=1)`).run(nextSeq(this.db), path)
       this.db.prepare("UPDATE tracks SET status = 'deleted', unlinked = 1, seq = ? WHERE path = ? AND status = 'available'").run(nextSeq(this.db), path)
     })
   }

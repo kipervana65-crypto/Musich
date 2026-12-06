@@ -18,7 +18,7 @@ self.addEventListener('fetch', (e) => {
   const url = new URL(e.request.url)
   if (url.origin !== self.location.origin) return
   const m = FILE_RE.exec(url.pathname)
-  if (!m || url.searchParams.has('warm')) return
+  if (!m || url.searchParams.has('warm') || url.searchParams.has('cloud')) return
   e.respondWith(handle(e.request, url, decodeURIComponent(m[1])))
 })
 
@@ -35,7 +35,7 @@ async function prefetch(cache, key, url) {
   try {
     if (!(await cache.match(key))) {
       const res = await fetch(url.href, { cache: 'no-store' })
-      if (res.status !== 200) return new Response(null, { status: 204 })
+      if (res.status !== 200 || res.headers.get('Cache-Control')?.includes('no-store')) return new Response(null, { status: 204 })
       await cache.put(key, res)
       // лишние — самые старые: ключи идут в порядке добавления
       const keys = await cache.keys()

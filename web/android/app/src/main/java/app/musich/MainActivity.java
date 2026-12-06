@@ -27,6 +27,7 @@ public class MainActivity extends BridgeActivity {
     public void onCreate(Bundle savedInstanceState) {
         // свой плагин: поиск сервера MUSICH в домашней сети
         registerPlugin(DiscoveryPlugin.class);
+        registerPlugin(DirectDiskPlugin.class);
         // своя шторка «что играет» (NowPlayingService)
         registerPlugin(NowPlayingPlugin.class);
         // где хранить музыку: папка приложения, общая «Музыка/MUSICH» или своя папка

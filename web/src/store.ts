@@ -1,5 +1,7 @@
+import { directDiskSupported, diskConnected, diskRecords, diskRecord, availableDiskRecord, diskServerTrack, diskStream, refreshDiskTracks, uploadDisk, removeDisk, isDiskTrack, updateDiskDuration } from './lib/direct-disk'
+import type { StorageTarget } from './types'
 import { create } from 'zustand'
-import { catalogTrackOnDevice, type CatalogEntry } from './lib/audset'
+import { catalogTrackMatches, catalogTrackOnDevice, type CatalogEntry } from './lib/audset'
 import { livePosition, useBuffering, usePos, useProgress } from './lib/pos'
 import { prefetchAudio } from './lib/webcache'
 import { useShallow } from 'zustand/react/shallow'
@@ -428,13 +430,15 @@ export interface State {
   askDelete: (id: string | null) => void
   deleteFromDevice: (id: string) => void
   freeUpSpace: (ids: string[]) => Promise<void> // убрать с телефона пачкой (на сервере остаётся, само больше не качается)
+  deleteFromCloud: (id: string) => Promise<void>
   deleteEverywhere: (id: string) => Promise<void>
   setUploadOpen: (v: boolean) => void
   catalogAlbumDownload: { id: string; done: number; total: number } | null
-  importCatalogAlbum: (artist: Pick<CatalogEntry, 'title'>, album: import('./lib/audset').CatalogEntry) => Promise<void>
-  importCatalogTrack: (entry: CatalogEntry, album?: string) => Promise<void>
+  importCatalogAlbum: (artist: Pick<CatalogEntry, 'title'>, album: import('./lib/audset').CatalogEntry, storage?: StorageTarget) => Promise<void>
+  importCatalogTrack: (entry: CatalogEntry, album?: string, storage?: StorageTarget) => Promise<void>
   uploadFiles: (files: File[]) => Promise<void>
   forgetDevice: (id: string) => Promise<void>
+  refreshDirectDisk: () => Promise<void>
   syncNow: () => void
   pauseSync: () => void // телефон: «Остановить» — после текущих файлов ничего больше не качаем и не отправляем
   resumeSync: () => void // «Продолжить»
@@ -523,6 +527,12 @@ const onDispose = (fn: () => void) => cleanups.push(fn)
 // Два <audio>: при кроссфейде старый трек доигрывает и затихает в одном, следующий нарастает в другом.
 // audio — тот, что сейчас главный (его позиция в стейте); после кроссфейда они меняются ролями
 const players = typeof Audio !== 'undefined' ? [new Audio(), new Audio()] : []
+const localAudioLoads = new WeakMap<HTMLAudioElement, AbortController>()
+function releaseLocalAudio(player: HTMLAudioElement) {
+  localAudioLoads.get(player)?.abort()
+  localAudioLoads.delete(player)
+  delete player.dataset.loading
+}
 let audio: HTMLAudioElement | null = players[0] ?? null
 for (const p of players) {
   p.volume = 0.7
@@ -648,7 +658,7 @@ const downloading = new Map<string, number>()
 const uploadingNow = new Map<string, number>()
 const isPendingId = (id: string) => id.startsWith('up:')
 const statusOf = (id: string): TrackStatus =>
-  isHost ? 'synced' : isPendingId(id) ? 'uploading' : downloading.has(id) ? 'downloading' : dev?.isLocal(id) ? 'synced' : 'cloud'
+  isHost ? 'synced' : isPendingId(id) ? (dev?.outboxItem(id)?.storage === 'local' ? 'synced' : 'uploading') : downloading.has(id) ? 'downloading' : dev?.isLocal(id) ? 'synced' : 'cloud'
 
 // Экран синхронизации на телефоне: что ждёт и когда последний раз всё сошлось (помним между запусками)
 // paused — человек нажал «Остановить»: ничего не качаем и не отправляем, пока не «Продолжить»; checking — идёт «Проверить»
@@ -731,6 +741,8 @@ const toTrack = (s: ServerTrack): Track => ({
   gain: s.gain,
   albumGain: s.albumGain,
   peak: s.peak,
+  cloud: s.cloud,
+  directDisk: s.directDisk,
   sizeMb: s.size / MB,
   status: statusOf(s.id),
   progress: downloading.get(s.id),
@@ -786,7 +798,7 @@ const outboxTrack = (o: import('./lib/device-api').OutboxItem): Track => ({
   album: o.album,
   duration: o.duration,
   sizeMb: o.size / (1024 * 1024),
-  status: 'uploading',
+  status: o.storage === 'local' ? 'synced' : 'uploading',
   progress: uploadingNow.get(o.id),
   addedAt: o.addedAt,
   file: o.name,
@@ -917,7 +929,7 @@ export const useStore = create<State>((set, get) => {
   const measureLoudness = async (t: Track) => {
     // в чужой библиотеке ничего не записываем — и замер громкости тоже
     if (measuring.has(t.id) || typeof OfflineAudioContext === 'undefined' || get().power.saving || get().viewAs) return
-    if (t.duration > 15 * 60 || (!isHost && !dev?.localSrc(t.id))) return
+    if ((t.cloud && !dev?.localSrc(t.id)) || t.duration > 15 * 60 || (!isHost && !dev?.localSrc(t.id))) return
     measuring.add(t.id)
     try {
       const src = dev?.localSrc(t.id) ?? mediaUrl(`/tracks/${t.id}/file`, t.hash)
@@ -962,16 +974,18 @@ export const useStore = create<State>((set, get) => {
   // иначе — прямо на сервер, как раньше. Журнал уходит на сервер в runSync (pushJournal)
   const inJournal = (key: string) => journal.pending().some((e) => e.key === key)
   const viaJournal = (ids: string[] = [], pid?: string) =>
-    !isHost && (get().standalone || get().mergePending || get().conn !== 'online' || ids.some(isPendingId) || (!!pid && inJournal(pid)))
+    !isHost && (get().standalone || get().mergePending || get().conn !== 'online' || ids.some(id => isPendingId(id) || isDiskTrack(id)) || (!!pid && inJournal(pid)))
   const record = (type: journal.JournalEvent['type'], key: string, field: string, value?: unknown) => {
-    const e = journal.append(type, key, field, value)
+    const op = value as { track?: string; after?: string | null } | undefined
+    const localOnly = [key, op?.track, op?.after].some(id => typeof id === 'string' && (isDiskTrack(id) || dev?.outboxItem(id)?.storage === 'local'))
+    const e = journal.append(type, key, field, value, localOnly)
     const f = journal.fold(get().tracks, get().playlists, [e])
     set({ tracks: f.tracks, playlists: f.playlists.sort(byPosition) })
     scheduleSync()
   }
   // то, что ещё не ушло на сервер, — поверх того, что пришло от него
   const refold = () => {
-    if (isHost || !journal.pending().length) return
+    if (isHost || (!journal.pending().length && !journal.localPending().length)) return
     const f = journal.fold(get().tracks, get().playlists)
     set({ tracks: f.tracks, playlists: f.playlists.sort(byPosition) })
   }
@@ -1057,23 +1071,56 @@ export const useStore = create<State>((set, get) => {
     if (!cur?.file) {
       audio.pause()
       audio.removeAttribute('src')
+      releaseLocalAudio(audio)
       delete audio.dataset.id
       return
     }
     if (audio.dataset.id !== cur.id) {
       // на телефоне скачанный трек играет из файла, остальное — потоком с сервера (если он на связи)
       const file = dev?.localSrc(cur.id)
-      if (!file && !isHost && get().conn !== 'online') {
+      if (!file && !cur.directDisk && !isHost && get().conn !== 'online') {
         audio.pause()
         set({ playing: false })
         get().toast(t('dev.notDownloaded'))
         return
       }
-      audio.src = file ?? streamUrl(cur.id, cur.hash)
+      releaseLocalAudio(audio)
+      const source = file ?? (cur.cloud ? mediaUrl(`/tracks/${cur.id}/file`, cur.hash) + '&cloud=1' : streamUrl(cur.id, cur.hash))
+      // Локальные файлы WebKitGTK получает через HTTP с точными Range-запросами.
+      if (source.startsWith('asset:') || (!file && cur.directDisk)) {
+        const player = audio
+        const controller = new AbortController()
+        player.dataset.loading = '1'
+        player.pause()
+        player.removeAttribute('src')
+        player.dataset.id = cur.id
+        localAudioLoads.set(player, controller)
+        void (cur.directDisk && !file ? diskStream(diskRecord(cur.id)!) : dev!.localPlaybackSrc(cur.id)).then(url => {
+          if (controller.signal.aborted) return
+          localAudioLoads.delete(player)
+          delete player.dataset.loading
+          player.src = url
+          player.currentTime = get().position
+          if (player === audio) {
+            applyVolume()
+            syncAudio()
+          }
+        }).catch(() => {
+          if (controller.signal.aborted) return
+          localAudioLoads.delete(player)
+          delete player.dataset.loading
+          if (player === audio) {
+            set({ playing: false })
+            get().toast(t('toast.fileError'), 'error')
+          }
+        })
+        return
+      }
+      audio.src = source
       // следующий трек сервер пережмёт заранее — переход не будет ждать
       const nextId = upcoming(get(), 1)[0]
       const nextT = nextId ? get().tracks.find((x) => x.id === nextId) : undefined
-      if (nextT && streamQ() && !dev?.localSrc(nextT.id)) void fetch(`${streamUrl(nextT.id, nextT.hash)}&warm=1`).catch(() => {})
+      if (nextT && !nextT.cloud && streamQ() && !dev?.localSrc(nextT.id)) void fetch(`${streamUrl(nextT.id, nextT.hash)}&warm=1`).catch(() => {})
       audio.dataset.id = cur.id
       audio.currentTime = position
       applyVolume() // у нового трека своё выравнивание
@@ -1085,7 +1132,7 @@ export const useStore = create<State>((set, get) => {
         applyEq()
       }
       if (eq?.ctx.state === 'suspended') eq.ctx.resume()
-      audio.play().catch(() => set({ playing: false }))
+      if (!audio.dataset.loading) audio.play().catch(() => set({ playing: false }))
     } else {
       audio.pause()
       stopTail()
@@ -1096,11 +1143,12 @@ export const useStore = create<State>((set, get) => {
   const order = () => {
     const ids = playOrder(get())
     // добавленное на телефоне, но ещё не отправленное, тоже лежит здесь
-    return !isHost && get().conn !== 'online' ? ids.filter((id) => dev?.isLocal(id) || isPendingId(id)) : ids
+    return !isHost && get().conn !== 'online' ? ids.filter((id) => dev?.isLocal(id) || isPendingId(id) || (diskConnected() && !!get().tracks.find(track => track.id === id)?.directDisk)) : ids
   }
 
   // Трек ещё не на сервере — лайк, плейлист, правка подождут, пока он отправится
   const notSentYet = (ids: string[]) => {
+    if (ids.some(isDiskTrack)) { get().toast(t('disk.editHint')); return true }
     if (!ids.some(isPendingId)) return false
     get().toast(t('dev.notSentYet'))
     return true
@@ -1341,6 +1389,7 @@ export const useStore = create<State>((set, get) => {
     const have = new Set(get().tracks.map((x) => x.id))
     const add = dev.outbox().filter((o) => !have.has(o.id)).map(outboxTrack)
     if (add.length) set({ tracks: [...add, ...get().tracks].sort(newestFirst) })
+    mergeDiskTracks()
     refold()
     void restoreCatalogCovers()
   }
@@ -1376,9 +1425,11 @@ export const useStore = create<State>((set, get) => {
   // на сервер — при синхронизации (без сети — когда появится)
   const addToPhone = async (jobs: (() => Promise<import('./lib/device-api').OutboxItem>)[]) => {
     let added = 0
+    let localOnly = true
     for (const job of jobs) {
       try {
         const item = await job()
+        localOnly = localOnly && item.storage === 'local'
         set({ tracks: [outboxTrack(item), ...get().tracks] })
         added++
       } catch (e) {
@@ -1387,12 +1438,12 @@ export const useStore = create<State>((set, get) => {
     }
     if (!added) return
     void relocateNow() // своё добавленное — туда же, где вся музыка (по настройке «Где хранить»)
-    get().toast(get().standalone ? t('dev.addedSolo', { n: added }) : get().conn === 'online' ? t('dev.addedSending', { n: added }) : t('dev.addedLater', { n: added }), 'ok')
+    get().toast(localOnly ? t('catalog.savedLocal') : get().standalone ? t('dev.addedSolo', { n: added }) : get().conn === 'online' ? t('dev.addedSending', { n: added }) : t('dev.addedLater', { n: added }), 'ok')
     updateSyncInfo()
     scheduleSync()
   }
 
-  const downloadCatalogEntry = async (entry: CatalogEntry, album = '') => {
+  const downloadCatalogEntry = async (entry: CatalogEntry, album = '', storage?: StorageTarget) => {
     const key = 'catalog:' + entry.id
     useProgress.setState({ [key]: 0 })
     try {
@@ -1401,9 +1452,76 @@ export const useStore = create<State>((set, get) => {
       if (!url) throw new Error(t('catalog.noDownload'))
       const d = await loadDevice()
       return await d.addCatalogTrack(url, entry.artist ?? '', entry.title, album,
-        value => useProgress.setState({ [key]: value }), entry.image)
+        value => useProgress.setState({ [key]: value }), entry.image, storage)
     } finally {
       useProgress.setState({ [key]: undefined })
+    }
+  }
+
+  const saveCatalogEntry = async (entry: CatalogEntry, album?: string, storage?: StorageTarget) => {
+    try {
+      if (storage && storage !== 'local' && !diskConnected()) {
+        if (get().conn !== 'online') throw new Error(t('cloud.needsServer'))
+        const accounts = await api<{ connected: boolean }[]>('/cloud')
+        if (!accounts.some(account => account.connected)) throw new Error(t('catalog.connectCloud'))
+      }
+      const existing = get().tracks.find(track => catalogTrackMatches(entry, track))
+      if (existing) {
+        if (!storage || storage === 'local') {
+          if (existing.status === 'cloud') get().download(existing.id)
+          return true
+        }
+        if (existing.directDisk) {
+          if (storage === 'cloud') await dev!.removeLocal(existing.id, true)
+          else dev!.pin([existing.id])
+          mergeDiskTracks()
+          scheduleSync()
+          return true
+        }
+        if (uploadingNow.has(existing.id)) throw new Error(t('catalog.waitSave'))
+        if (isPendingId(existing.id)) {
+          dev!.setOutboxStorage(existing.id, storage)
+          set({ tracks: get().tracks.map(track => track.id === existing.id ? outboxTrack(dev!.outboxItem(existing.id)!) : track) })
+          updateSyncInfo()
+          scheduleSync()
+          return true
+        }
+        if (diskConnected()) {
+          const saved = await uploadDisk(await dev!.trackUri(existing.id), existing)
+          mergeDiskTracks()
+          if (storage === 'cloud') {
+            await dev!.removeLocal(existing.id, true)
+            if (get().currentId === existing.id) {
+              set({ currentId: saved.id })
+              if (audio) delete audio.dataset.id
+            }
+          } else {
+            dev!.pin([saved.id])
+          }
+          mergeDiskTracks()
+          scheduleSync()
+          syncAudio()
+          get().toast(t('catalog.savedCloud'), 'ok')
+          return true
+        }
+        const track = await api<ServerTrack>(`/tracks/${existing.id}/cloud`, { method: 'POST', timeout: 15 * 60_000 })
+        if (storage === 'cloud') {
+          await dev!.removeLocal(track.id, true)
+          if (get().currentId === track.id && audio) delete audio.dataset.id
+        } else {
+          dev!.pin([track.id])
+          scheduleSync()
+        }
+        set({ tracks: get().tracks.map(item => item.id === track.id ? toTrack(track) : item) })
+        syncAudio()
+        get().toast(t('catalog.savedCloud'), 'ok')
+        return true
+      }
+      await addToPhone([() => downloadCatalogEntry(entry, album, storage)])
+      return get().tracks.some(track => catalogTrackMatches(entry, track))
+    } catch (e) {
+      get().toast(errorText(e), 'error')
+      return false
     }
   }
 
@@ -1652,8 +1770,10 @@ export const useStore = create<State>((set, get) => {
       keepKnown()
       updateSyncInfo()
     }
+    mergeDiskTracks()
     refold()
     set({ conn: 'local' })
+    if (directDiskSupported) void get().refreshDirectDisk().catch(() => {})
   }
   // сервер привязан и вход выполнен: если на телефоне было своё — спрашиваем «Объединить»
   const finishBinding = () => {
@@ -1712,7 +1832,7 @@ export const useStore = create<State>((set, get) => {
   // Что ждёт синхронизации — на экран телефона и (при отметке) на страницу сервера
   const updateSyncInfo = (done = false) => {
     if (!dev) return { up: 0, down: 0 }
-    const up = dev.outbox().length
+    const up = dev.outbox().filter(item => item.storage !== 'local').length
     const down = wantedIds().length
     const at = done && !up && !down ? Date.now() : get().syncInfo.at
     if (at && at !== get().syncInfo.at) {
@@ -1812,8 +1932,83 @@ export const useStore = create<State>((set, get) => {
     }
     const ex = d.excluded()
     // скачанный трек, который на сервере прошили (другой отпечаток), качаем заново — id у него прежний
-    const stale = (id: string) => d.isLocal(id) && d.localHash(id) !== (d.mirrorTrack(id)?.hash ?? id)
-    return [...want].filter((id) => !ex.has(id) && (!d.isLocal(id) || stale(id)) && !!d.mirrorTrack(id))
+    const stale = (id: string) => d.isLocal(id) && d.localHash(id) !== (d.mirrorTrack(id)?.hash ?? diskRecord(id)?.hash ?? id)
+    return [...want].filter((id) => !ex.has(id) && (!d.isLocal(id) || stale(id)) && (!!d.mirrorTrack(id) || !!diskRecord(id)))
+  }
+
+  const mergeDiskTracks = () => {
+    if (!directDiskSupported || !dev) return
+    const old = new Map(get().tracks.map(track => [track.id, track]))
+    const records = diskRecords().filter(record => availableDiskRecord(record) || dev!.isLocal(record.id))
+    const direct = records.map(record => {
+      const track = toTrack(diskServerTrack(record))
+      const previous = old.get(track.id)
+      return {
+        ...track, cloud: availableDiskRecord(record) ? track.cloud : undefined,
+        directDisk: availableDiskRecord(record) ? track.directDisk : undefined,
+        liked: previous?.liked ?? track.liked, likedAt: previous?.likedAt,
+        status: statusOf(record.id),
+      }
+    })
+    set({ tracks: [...get().tracks.filter(track => !isDiskTrack(track.id)), ...direct].sort(newestFirst) })
+    refold()
+  }
+  let directSync: Promise<void> | undefined
+  const refreshDirectDisk = (): Promise<void> => {
+    if (!directDiskSupported) return Promise.resolve()
+    if (directSync) return directSync
+    directSync = (async () => {
+      const d = await loadDevice()
+      try {
+        await refreshDiskTracks()
+        mergeDiskTracks()
+        if (!diskConnected()) { keepKnown(); return }
+        set({ syncInfo: { ...get().syncInfo, running: true } })
+        if (paused() || held() || !(await d.canDownload(get().settings.wifiOnly))) return
+        for (const item of d.outbox()) {
+          if (item.storage === 'local' || paused()) continue
+          uploadingNow.set(item.id, 0)
+          refreshTrack(item.id)
+          try {
+            const saved = await uploadDisk(await d.trackUri(item.id), outboxTrack(item))
+            await d.settleOutbox(item, diskServerTrack(saved))
+            applyRenamed([{ track: diskServerTrack(saved), previousId: item.id }])
+            mergeDiskTracks()
+          } finally {
+            uploadingNow.delete(item.id)
+            refreshTrack(item.id)
+          }
+        }
+        for (const id of wantedIds().filter(isDiskTrack)) {
+          if (paused()) break
+          const record = diskRecord(id)
+          if (!record || !availableDiskRecord(record)) continue
+          downloading.set(id, 0)
+          refreshTrack(id)
+          try {
+            await d.downloadTrack(diskServerTrack(record), await diskStream(record), undefined, progress => {
+              downloading.set(id, progress)
+              refreshProgress(id)
+            })
+          } finally {
+            downloading.delete(id)
+            refreshTrack(id)
+          }
+        }
+        mergeDiskTracks()
+      } finally {
+        mergeDiskTracks()
+        set({ syncInfo: { ...get().syncInfo, running: syncing } })
+        updateSyncInfo()
+      }
+    })().finally(() => { directSync = undefined })
+    return directSync
+  }
+  if (directDiskSupported) {
+    const timer = setInterval(() => {
+      if (get().power.visible && diskConnected()) void get().refreshDirectDisk().catch(() => {})
+    }, 60_000)
+    onDispose(() => clearInterval(timer))
   }
 
   let syncTimer: ReturnType<typeof setTimeout> | null = null
@@ -1826,6 +2021,7 @@ export const useStore = create<State>((set, get) => {
     if (isHost || syncTimer || paused()) return
     syncTimer = setTimeout(() => {
       syncTimer = null
+      if (directDiskSupported) void get().refreshDirectDisk().catch(() => {})
       void runSync()
     }, 800)
   }
@@ -1845,8 +2041,8 @@ export const useStore = create<State>((set, get) => {
     try {
       // добавленное на телефоне — на сервер (при «только по Wi‑Fi» — только по Wi‑Fi)
       let sentUp = 0
-      for (const item of foreignData() ? [] : d.outbox()) {
-        if (rejectedUp.has(item.id)) continue
+      for (const item of foreignData() || diskConnected() ? [] : d.outbox()) {
+        if (item.storage === 'local' || rejectedUp.has(item.id)) continue
         if (paused() || held() || get().conn !== 'online' || !(await d.canDownload(get().settings.wifiOnly))) break
         uploadingNow.set(item.id, 0)
         refreshTrack(item.id)
@@ -1854,7 +2050,7 @@ export const useStore = create<State>((set, get) => {
           const st = await uploadTrack(await d.outboxFile(item), (p) => {
             uploadingNow.set(item.id, p)
             refreshProgress(item.id)
-          })
+          }, item.storage)
           await d.settleOutbox(item, st)
           uploadingNow.delete(item.id)
           // у трека теперь серверный id: меняем его везде — в списке, очереди, «сейчас играет»
@@ -2383,6 +2579,7 @@ export const useStore = create<State>((set, get) => {
           void d.onShare((files) => void addToPhone(files.map((f) => () => d.addSharedToOutbox(f.uri, f.name))))
           void d.onWifi().then((w) => (onCellular = !w))
           d.onNetworkChange((connected) => {
+            if (connected && directDiskSupported) void get().refreshDirectDisk().catch(() => {})
             void d.onWifi().then((w) => (onCellular = connected && !w))
             const c = get().conn
             if (connected && (c === 'local' || c === 'offline')) return void get().initConn()
@@ -2826,7 +3023,7 @@ export const useStore = create<State>((set, get) => {
     showTrackInfo: (trackInfoId) => set({ trackInfoId }),
     seek: (position) => {
       set({ position })
-      if (audio?.dataset.id && audio.dataset.id === get().currentId) audio.currentTime = position
+      if (audio?.dataset.id && !audio.dataset.loading && audio.dataset.id === get().currentId) audio.currentTime = position
     },
     setVolume: (volume) => {
       set({ volume })
@@ -3110,7 +3307,7 @@ export const useStore = create<State>((set, get) => {
     downloadMany: (ids) => {
       if (isHost || !dev || !ids.length) return
       dev.pin(ids)
-      get().toast(get().conn === 'online' ? t('toast.dlStarted', { n: ids.length }) : t('dev.dlLater'))
+      get().toast((get().conn === 'online' || diskConnected()) ? t('toast.dlStarted', { n: ids.length }) : t('dev.dlLater'))
       scheduleSync()
     },
     askDelete: (deleteId) => {
@@ -3142,8 +3339,38 @@ export const useStore = create<State>((set, get) => {
       })
       if (tr) get().toast(t('toast.delDevice', { title: tr.title }))
     },
+    deleteFromCloud: async (id) => {
+      if (readOnly()) return
+      try {
+        if (isDiskTrack(id)) {
+          const record = diskRecord(id)
+          if (!record) return
+          await removeDisk(record)
+          mergeDiskTracks()
+          keepKnown()
+          get().toast(t('cloud.removed'), 'ok')
+          return
+        }
+        const track = await api<ServerTrack>(`/tracks/${id}/cloud`, { method: 'DELETE', timeout: 180_000 })
+        set({ tracks: get().tracks.map(t => t.id === id ? toTrack(track) : t) })
+        get().toast(t('cloud.removed'), 'ok')
+      } catch (e) {
+        get().toast(errorText(e), 'error')
+      }
+    },
     deleteEverywhere: async (id) => {
       if (readOnly()) return set({ deleteId: null })
+      if (isDiskTrack(id)) {
+        try {
+          const record = diskRecord(id)
+          if (record && availableDiskRecord(record)) await removeDisk(record)
+          await dev?.removeLocal(id, true)
+          set({ deleteId: null })
+          mergeDiskTracks()
+          keepKnown()
+        } catch (e) { get().toast(errorText(e), 'error') }
+        return
+      }
       const tr = get().tracks.find((x) => x.id === id)
       // ещё не отправлен — просто отменяем отправку и убираем файл с телефона
       if (isPendingId(id)) {
@@ -3232,6 +3459,7 @@ export const useStore = create<State>((set, get) => {
         d.addLocalPlay(p)
         const plays = get().plays
         if (plays) set({ plays: [p, ...plays] })
+        if (isDiskTrack(trackId) || d.outboxItem(trackId)?.storage === 'local') return
         // без связи или трек ещё не на сервере (up:-id) — в очередь, уйдёт при синхронизации
         if (get().conn !== 'online' || isPendingId(trackId)) return d.queuePlay(trackId, p.playedAt)
         // выбрасываем, только если сервер сказал «нет такого трека»; сбой сервера (5xx) или сети — в очередь
@@ -3313,19 +3541,28 @@ export const useStore = create<State>((set, get) => {
       set({ uploadOpen })
     },
     catalogAlbumDownload: null,
-    importCatalogAlbum: async (artist, album) => {
+    importCatalogAlbum: async (artist, album, storage) => {
       if (isHost || readOnly() || get().catalogAlbumDownload || Object.entries(useProgress.getState()).some(([key, value]) => key.startsWith('catalog:') && value !== undefined)) return
       set({ catalogAlbumDownload: { id: album.id, done: 0, total: 0 } })
       let downloaded = 0
       try {
         const { albumTracks } = await import('./lib/audset')
         const entries = await albumTracks(artist, album)
+        if (storage) {
+          for (const [index, entry] of entries.entries()) {
+            const saved = await saveCatalogEntry({ ...entry, artist: entry.artist || artist.title }, album.title, storage)
+            if (saved) downloaded++
+            set({ catalogAlbumDownload: { id: album.id, done: index + 1, total: entries.length } })
+          }
+          get().toast(t('catalog.albumFinished', { n: downloaded, total: entries.length }), downloaded === entries.length ? 'ok' : 'error')
+          return
+        }
         const pending = entries.filter(entry => !catalogTrackOnDevice(entry, get().tracks))
         downloaded = entries.length - pending.length
         set({ catalogAlbumDownload: { id: album.id, done: downloaded, total: entries.length } })
         await addToPhone(pending.map((entry, index) => async () => {
           try {
-            const item = await downloadCatalogEntry({ ...entry, artist: entry.artist || artist.title }, album.title)
+            const item = await downloadCatalogEntry({ ...entry, artist: entry.artist || artist.title }, album.title, storage)
             downloaded++
             return item
           } finally {
@@ -3339,10 +3576,9 @@ export const useStore = create<State>((set, get) => {
         set({ catalogAlbumDownload: null })
       }
     },
-    importCatalogTrack: async (entry, album) => {
-      if (isHost || readOnly() || get().catalogAlbumDownload || catalogTrackOnDevice(entry, get().tracks) ||
-        useProgress.getState()['catalog:' + entry.id] !== undefined) return
-      await addToPhone([() => downloadCatalogEntry(entry, album)])
+    importCatalogTrack: async (entry, album, storage) => {
+      if (isHost || readOnly() || get().catalogAlbumDownload || useProgress.getState()['catalog:' + entry.id] !== undefined) return
+      await saveCatalogEntry(entry, album, storage)
     },
     // Файлы уходят на сервер по одному; пока идут — видны в «Приходит сейчас» на странице «Сервер»
     uploadFiles: async (files) => {
@@ -3403,7 +3639,9 @@ export const useStore = create<State>((set, get) => {
         set({ syncInfo: { ...get().syncInfo, checking: false } })
       }
     },
+    refreshDirectDisk: () => refreshDirectDisk(),
     syncNow: () => {
+      if (diskConnected() && get().standalone) { void get().refreshDirectDisk().catch(e => get().toast(errorText(e), 'error')); return }
       if (!isHost && get().standalone) return get().startBinding()
       forcedUntil = Date.now() + 10 * 60_000
       if (!isHost && paused()) return get().resumeSync()
@@ -3615,7 +3853,7 @@ export const useStore = create<State>((set, get) => {
       if (!isHost) return
       const nextId = upcoming(get(), 1)[0]
       const nextT = nextId ? get().tracks.find((x) => x.id === nextId) : undefined
-      if (nextT) prefetchAudio(streamUrl(nextT.id, nextT.hash))
+      if (nextT && !nextT.cloud) prefetchAudio(streamUrl(nextT.id, nextT.hash))
     },
 
     // Раз в полсекунды: таймер сна — последние 10 секунд плавно убавляем звук, потом пауза
@@ -3646,10 +3884,10 @@ let bufferTimer: ReturnType<typeof setTimeout> | undefined
 let prefetchedFor = '' // для какого трека следующий уже скачан заранее
   for (const el of players) {
   // пауза — точная позиция в главный стор сразу (оттуда «продолжить с места»), а не через 5 с
-  el.addEventListener('pause', () => el === audio && el.dataset.id === useStore.getState().currentId && useStore.setState({ position: el.currentTime }))
+  el.addEventListener('pause', () => el === audio && !el.dataset.loading && el.readyState > 0 && el.dataset.id === useStore.getState().currentId && useStore.setState({ position: el.currentTime }))
   el.addEventListener('timeupdate', () => {
     // события доигрывающего после кроссфейда <audio> не считаем: главный — другой
-    if (el !== audio) return
+    if (el !== audio || el.dataset.loading || el.readyState === 0) return
     const st = useStore.getState()
     if (el.dataset.id === st.currentId) {
       // на экране — живая позиция (lib/pos.ts, её слушают только полоска, время, текст); в главный стор — раз в 5 с
@@ -3697,8 +3935,15 @@ let prefetchedFor = '' // для какого трека следующий уж
   }
   for (const ev of ['loadstart', 'waiting', 'stalled']) el.addEventListener(ev, loading)
   for (const ev of ['playing', 'pause', 'canplay', 'error', 'emptied', 'ended']) el.addEventListener(ev, loaded)
+  el.addEventListener('loadedmetadata', () => {
+    const track = useStore.getState().tracks.find(item => item.id === el.dataset.id)
+    if (!track?.directDisk || !Number.isFinite(el.duration) || el.duration <= 0) return
+    if (Math.abs(track.duration - el.duration) < 1) return
+    updateDiskDuration(track.id, el.duration)
+    useStore.setState({ tracks: useStore.getState().tracks.map(item => item.id === track.id ? { ...item, duration: el.duration } : item) })
+  })
   el.addEventListener('ended', () => {
-    if (el !== audio) return
+    if (el !== audio || el.dataset.loading || !el.ended) return
     if (el.dataset.id && resumeMap[el.dataset.id] !== undefined) {
       delete resumeMap[el.dataset.id]
       saveResume()
@@ -3706,7 +3951,7 @@ let prefetchedFor = '' // для какого трека следующий уж
     useStore.getState().trackEnded()
   })
   el.addEventListener('error', () => {
-    if (el !== audio || !el.dataset.id) return
+    if (el !== audio || el.dataset.loading || !el.dataset.id) return
     useStore.setState({ playing: false })
     useStore.getState().toast(t('toast.fileError'), 'error')
   })
@@ -3714,6 +3959,7 @@ let prefetchedFor = '' // для какого трека следующий уж
   onDispose(() => {
     el.pause()
     el.removeAttribute('src')
+    releaseLocalAudio(el)
   })
 }
 

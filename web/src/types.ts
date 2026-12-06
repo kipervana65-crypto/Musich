@@ -6,6 +6,8 @@ export type TrackStatus =
   | 'downloading' // качается с сервера на устройство
 
 export interface Track {
+  directDisk?: { account: string; path: string }
+  cloud?: 'google' | 'yandex'
   id: string
   title: string
   catalogSource?: string // id трека во внешнем каталоге
@@ -92,3 +94,5 @@ export type Sort = { key: SortKey; desc: boolean }
 export type Scope = { type: 'album' | 'artist'; value: string } | null
 
 export type Theme = 'light' | 'dark'
+
+export type StorageTarget = 'local' | 'cloud' | 'both'

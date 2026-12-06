@@ -968,7 +968,7 @@ export function TrackMenu({
   anchor?: HTMLElement | null // кнопка, от которой открыли (для меню у строки списка)
   style?: CSSProperties
 }) {
-  const s = usePick('setFullPlayer', 'sleepAt', 'sleepEndOfTrack', 'toggleLike', 'playNext', 'addToQueue', 'download', 'openPicker', 'openScope', 'openRename', 'showTrackInfo', 'askDelete', 'setSleep', 'startRadio')
+  const s = usePick('setFullPlayer', 'sleepAt', 'sleepEndOfTrack', 'toggleLike', 'playNext', 'addToQueue', 'download', 'openPicker', 'openScope', 'openRename', 'showTrackInfo', 'askDelete', 'deleteFromCloud', 'setSleep', 'startRadio')
   const ref = useRef<HTMLDivElement>(null)
 
   const cover = !!variant
@@ -1034,6 +1034,7 @@ export function TrackMenu({
     { icon: PenLine, label: tx('menu.edit'), onClick: go(() => s.openRename(t.id)) },
     { icon: Info, label: tx('menu.info'), onClick: go(() => s.showTrackInfo(t.id)) },
     { icon: Hash, label: tx('menu.copyId'), onClick: go(() => copyId(t.id)) },
+    ...(t.cloud ? [{ icon: Trash, label: tx('cloud.remove'), onClick: go(() => void s.deleteFromCloud(t.id)), danger: true }] : []),
     // у строки списка — удалить, в самом конце
     ...(cover ? [] : [{ icon: Trash, label: tx('common.delete'), onClick: go(() => s.askDelete(t.id)), danger: true }]),
   ]

@@ -219,18 +219,22 @@ function SidebarRemote() {
   const { openRemoteList, setView } = usePick('openRemoteList', 'setView')
   const open = useStore((s) => (s.view === 'remote' ? s.remoteList : null))
   const lists = useRemoteLists()
+  const active = useStore((s) => s.view === 'integrations')
   return (
     <>
-      <div className="mt-4 mb-1 flex shrink-0 items-center justify-between px-4">
-        <span className="label text-muted">{t('nav.integrations')}</span>
-        <button
-          onClick={() => setView('integrations')}
-          title={t('int.manage')}
-          className="grid h-6 w-6 place-items-center rounded-full text-muted hover:bg-card-2 hover:text-fg"
-        >
-          <Plus size={14} />
-        </button>
-      </div>
+      <button
+        type="button"
+        onClick={() => setView('integrations')}
+        aria-current={active ? 'page' : undefined}
+        title={t('int.manage')}
+        className={cx(
+          'mt-4 mb-1 flex w-full shrink-0 items-center justify-between rounded-full px-4 py-1.5 text-start',
+          active ? 'bg-sel text-on-sel' : 'text-muted hover:bg-card-2 hover:text-fg',
+        )}
+      >
+        <span className="label">{t('nav.integrations')}</span>
+        <Plus size={14} aria-hidden="true" />
+      </button>
       {lists.map((l) => {
         const active = open?.service === l.service && open.list === l.list
         return (

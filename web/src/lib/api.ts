@@ -62,6 +62,8 @@ export interface TokenInfo {
 // ---- форматы библиотеки (docs/API.md) ----
 
 export interface ServerTrack {
+  directDisk?: { account: string; path: string }
+  cloud?: 'google' | 'yandex'
   id: string
   title: string
   artist: string
@@ -422,10 +424,10 @@ export async function uploadBackup(file: File, password?: string): Promise<void>
 }
 
 /** Загрузка файла трека с прогрессом (fetch прогресс отправки не умеет) */
-export function uploadTrack(file: File, onProgress: (p: number) => void): Promise<ServerTrack> {
+export function uploadTrack(file: File, onProgress: (p: number) => void, storage?: 'cloud' | 'both'): Promise<ServerTrack> {
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest()
-    xhr.open('POST', `${base}/api/tracks`)
+    xhr.open('POST', `${base}/api/tracks${storage ? '?storage=' + storage : ''}`)
     xhr.timeout = 15 * 60_000 // большой файл по медленной сети — долго, но не вечно
     for (const [k, v] of Object.entries(authHeaders())) xhr.setRequestHeader(k, v)
     xhr.upload.onprogress = (e) => e.lengthComputable && onProgress((e.loaded / e.total) * 100)

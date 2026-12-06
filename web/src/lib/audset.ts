@@ -176,10 +176,12 @@ export async function albumTracks(artist: Pick<CatalogEntry, 'title'>, album: Ca
 }
 
 /** Older downloads have no catalog id, so match their existing title and artist. */
-export function catalogTrackOnDevice(entry: CatalogEntry, tracks: Track[]) {
+export function catalogTrackMatches(entry: CatalogEntry, track: Track) {
   const normalize = (value: string) => value.trim().toLowerCase()
-  return tracks.some(track => isOnDevice(track.status) && (
-    track.catalogSource === entry.id ||
+  return track.catalogSource === entry.id ||
     !track.catalogSource && !!entry.artist && normalize(track.title) === normalize(entry.title) && normalize(track.artist) === normalize(entry.artist)
-  ))
+}
+
+export function catalogTrackOnDevice(entry: CatalogEntry, tracks: Track[]) {
+  return tracks.some(track => isOnDevice(track.status) && catalogTrackMatches(entry, track))
 }

@@ -65,4 +65,7 @@ const discovery = {
   discover: (o: { timeout: number }) => invoke('discover', { timeoutMs: o.timeout }),
 }
 
-export const plugins: Record<string, unknown> = { MusicStore: musicStore, NowPlaying: nowPlaying, Discovery: discovery }
+const directDisk = Object.fromEntries(['status', 'start', 'confirm', 'disconnect', 'list', 'stream', 'upload', 'remove']
+  .map(action => [action, (options: Record<string, unknown> = {}) => invoke('direct_disk_call', { action, options })]))
+
+export const plugins: Record<string, unknown> = { MusicStore: musicStore, NowPlaying: nowPlaying, Discovery: discovery, DirectDisk: directDisk }

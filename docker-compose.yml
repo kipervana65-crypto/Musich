@@ -21,6 +21,11 @@ services:
       PORT: "2290"
       MUSIC_DIR: /music       # первая папка с музыкой при самом первом запуске
       DATA_DIR: /data
+      MUSICH_CLOUD_ORIGIN: ${MUSICH_CLOUD_ORIGIN:-}
+      MUSICH_GOOGLE_CLIENT_ID: ${MUSICH_GOOGLE_CLIENT_ID:-}
+      MUSICH_GOOGLE_CLIENT_SECRET: ${MUSICH_GOOGLE_CLIENT_SECRET:-}
+      MUSICH_YANDEX_CLIENT_ID: ${MUSICH_YANDEX_CLIENT_ID:-}
+      MUSICH_YANDEX_CLIENT_SECRET: ${MUSICH_YANDEX_CLIENT_SECRET:-}
       SCAN_ON_START: ${SCAN_ON_START:-true}
       TZ: ${TZ:-Europe/Moscow}
       # устаревшее: старый общий токен, если им уже настроены устройства

@@ -7,6 +7,8 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod fs;
+mod disk;
+mod media;
 mod net;
 
 use std::collections::BTreeMap;
@@ -100,6 +102,23 @@ fn reveal(path: String) -> Result<(), String> {
     child.map(|_| ()).map_err(|e| e.to_string())
 }
 
+// OAuth providers require sign-in in the system browser.
+#[tauri::command]
+fn open_cloud_login(url: String) -> Result<(), String> {
+    let url = url::Url::parse(&url).map_err(|e| e.to_string())?;
+    if url.scheme() != "https" || !matches!(url.host_str(), Some("accounts.google.com" | "oauth.yandex.ru" | "console.cloud.google.com"))
+        || !url.username().is_empty() || url.password().is_some() || url.port().is_some() {
+        return Err("Неизвестный адрес входа".into());
+    }
+    #[cfg(target_os = "windows")]
+    let launcher = "explorer.exe";
+    #[cfg(target_os = "macos")]
+    let launcher = "open";
+    #[cfg(target_os = "linux")]
+    let launcher = "xdg-open";
+    std::process::Command::new(launcher).arg(url.as_str()).spawn().map(|_| ()).map_err(|e| e.to_string())
+}
+
 #[derive(serde::Serialize)]
 struct CatalogResponse {
     status: u16,
@@ -170,6 +189,8 @@ fn main() {
                 .unwrap_or_default();
             app.manage(Prefs(Mutex::new(prefs)));
             app.manage(dirs);
+            app.manage(media::LocalMedia::new()?);
+            app.manage(disk::DirectDisk::new()?);
 
             let handle = app.handle().clone();
             TrayIconBuilder::with_id("main")
@@ -206,7 +227,10 @@ fn main() {
             device_name,
             reveal,
             catalog_get,
+            open_cloud_login,
             tray_labels,
+            media::local_media_url,
+            disk::direct_disk_call,
             fs::fs_write,
             fs::fs_read,
             fs::fs_delete,

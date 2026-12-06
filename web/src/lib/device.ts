@@ -156,6 +156,16 @@ export const localSrc = (id: string) => {
   const uri = (f as LocalFile).uri
   return uri ? Capacitor.convertFileSrc(uri) : uriCache.get(f.file)
 }
+/** HTTP-поток локального файла для медиадекодера WebKitGTK. */
+export async function localPlaybackSrc(id: string): Promise<string> {
+  const f = local[id] ?? outboxItem(id)
+  if (!f) throw new Error('Local audio unavailable')
+  const uri = f.uri ?? (await Filesystem.getUri({ path: f.file, directory: DIR })).uri
+  const { invoke } = await import('@tauri-apps/api/core')
+  const { uriToPath } = await import('../platform/desktop/core')
+  return invoke<string>('local_media_url', { path: uriToPath(uri) })
+}
+
 export const localCover = (id: string) => {
   const c = (local[id] ?? (isPending(id) ? outboxItem(id) : undefined))?.cover
   return c ? uriCache.get(c) : undefined
@@ -383,6 +393,7 @@ export const usedBytes = () => Object.values(local).reduce((a, f) => a + f.size,
  * и сразу играет, а на сервер уходит при синхронизации. Пока не отправлен — у него свой id «up:…»
  */
 export interface OutboxItem {
+  storage?: 'local' | 'cloud' | 'both'
   catalogSource?: string
   id: string // 'up:…'
   name: string // исходное имя файла
@@ -401,8 +412,11 @@ export interface OutboxItem {
 const OUTBOX_KEY = 'musich-outbox'
 export const outbox = () => readJson<OutboxItem[]>(OUTBOX_KEY, [])
 const saveOutbox = (list: OutboxItem[]) => writeJson(OUTBOX_KEY, list)
+export function setOutboxStorage(id: string, storage: 'local' | 'cloud' | 'both') {
+  saveOutbox(outbox().map(item => item.id === id ? { ...item, storage } : item))
+}
 export const isPending = (id: string) => id.startsWith('up:')
-const outboxItem = (id: string) => outbox().find((o) => o.id === id)
+export const outboxItem = (id: string) => outbox().find((o) => o.id === id)
 export const catalogSource = (id: string) => local[id]?.catalogSource ?? outboxItem(id)?.catalogSource
 
 const AUDIO_EXT = /\.(mp3|flac|m4a|aac|ogg|oga|opus|wav|aiff?|wma|ape|wv)$/i
@@ -449,7 +463,7 @@ async function readTags(blob: Blob, name: string, requireAudio = false) {
 }
 
 /** Файл уже лежит в папке приложения — читаем теги, сохраняем обложку и ставим в очередь */
-async function enqueue(id: string, path: string, name: string, size: number, requireAudio = false, album = '', catalogSource?: string): Promise<OutboxItem> {
+async function enqueue(id: string, path: string, name: string, size: number, requireAudio = false, album = '', catalogSource?: string, storage?: OutboxItem['storage']): Promise<OutboxItem> {
   const blob = await fetch(await fileSrc(path)).then((r) => r.blob())
   const tags = await readTags(blob, name, requireAudio)
   let cover: string | undefined
@@ -460,6 +474,7 @@ async function enqueue(id: string, path: string, name: string, size: number, req
   }
   const item: OutboxItem = {
     id,
+    storage,
     catalogSource,
     name,
     file: path,
@@ -487,7 +502,7 @@ export async function addFileToOutbox(file: File): Promise<OutboxItem> {
 }
 
 /** Прямая ссылка каталога: скачиваем в ту же библиотеку, что и добавленные на телефоне файлы. */
-export async function addCatalogTrack(url: string, artist: string, title: string, album = '', onProgress: (value: number) => void = () => {}, coverUrl?: string): Promise<OutboxItem> {
+export async function addCatalogTrack(url: string, artist: string, title: string, album = '', onProgress: (value: number) => void = () => {}, coverUrl?: string, storage?: OutboxItem['storage']): Promise<OutboxItem> {
   if (!/^https:\/\/audset\.net\/api\/v1\/tracks\/\d+\/download$/.test(url)) throw new Error('Invalid download URL')
   const id = newOutboxId()
   const path = `${ROOT}/Outbox/${id.slice(3)}.mp3`
@@ -500,7 +515,7 @@ export async function addCatalogTrack(url: string, artist: string, title: string
   try {
     await Filesystem.downloadFile({ url, path, directory: DIR, progress: true, connectTimeout: 15000, readTimeout: 60000 })
     const { size } = await Filesystem.stat({ path, directory: DIR })
-    const item = await enqueue(id, path, `${artist} - ${title}.mp3`, size, true, album, '/track/' + new URL(url).pathname.split('/')[4])
+    const item = await enqueue(id, path, `${artist} - ${title}.mp3`, size, true, album, '/track/' + new URL(url).pathname.split('/')[4], storage)
     if (coverUrl && !item.cover) await fetchTrackCover(id, coverUrl)
     return outboxItem(id) ?? item
   } catch (error) {
@@ -523,6 +538,12 @@ export async function addSharedToOutbox(absPath: string, name: string): Promise<
 }
 
 /** Файл трека из очереди — для отправки */
+export async function trackUri(id: string): Promise<string> {
+  const file = local[id] ?? outboxItem(id)
+  if (!file) throw new Error('Local audio unavailable')
+  return file.uri ?? (await Filesystem.getUri({ path: file.file, directory: DIR })).uri
+}
+
 export async function outboxFile(item: OutboxItem): Promise<File> {
   const blob = await fetch(item.uri ? Capacitor.convertFileSrc(item.uri) : await fileSrc(item.file)).then((r) => r.blob())
   return new File([blob], item.name, { type: blob.type || 'application/octet-stream' })
@@ -533,6 +554,13 @@ export async function outboxFile(item: OutboxItem): Promise<File> {
  * (уже был на телефоне — копия не нужна). Держим его на устройстве: человек сам его сюда добавил
  */
 export async function settleOutbox(item: OutboxItem, t: ServerTrack) {
+  if (item.storage === 'cloud') {
+    // Ответ сервера приходит после завершения облачной записи.
+    if (!t.cloud) throw new Error('Cloud copy is not ready')
+    await dropOutbox(item.id)
+    await removeLocal(t.id, true)
+    return
+  }
   if (local[t.id]) {
     if (item.uri) await MusicStore.remove({ uri: item.uri }).catch(() => {})
     else await Filesystem.deleteFile({ path: item.file, directory: DIR }).catch(() => {})
@@ -546,7 +574,7 @@ export async function settleOutbox(item: OutboxItem, t: ServerTrack) {
       cover = `${ROOT}/Covers/${t.id}`
       await Filesystem.rename({ from: item.cover, to: cover, directory: DIR, toDirectory: DIR }).catch(() => (cover = undefined))
     }
-    local = { ...local, [t.id]: { file: `${ROOT}/Music/${name}`, uri, at: item.at, cover, size: item.size, hash: t.hash ?? t.id } }
+    local = { ...local, [t.id]: { file: `${ROOT}/Music/${name}`, uri, at: item.at, cover, size: item.size, hash: t.fileChanged ? undefined : t.hash ?? t.id } }
     writeJson(LOCAL_KEY, local)
     if (cover) await fileSrc(cover).catch(() => {})
   } else {
@@ -557,7 +585,7 @@ export async function settleOutbox(item: OutboxItem, t: ServerTrack) {
       cover = `${ROOT}/Covers/${t.id}`
       await Filesystem.rename({ from: item.cover, to: cover, directory: DIR, toDirectory: DIR }).catch(() => (cover = undefined))
     }
-    local = { ...local, [t.id]: { file, cover, size: item.size, hash: t.hash ?? t.id } }
+    local = { ...local, [t.id]: { file, cover, size: item.size, hash: t.fileChanged ? undefined : t.hash ?? t.id } }
     writeJson(LOCAL_KEY, local)
     await fileSrc(file)
     if (cover) await fileSrc(cover).catch(() => {})
@@ -738,7 +766,7 @@ export const pickFolder = () => MusicStore.pickFolder()
 export const requestRead = () => MusicStore.requestRead().catch(() => ({ granted: false }))
 /** Сколько файлов ещё лежит не там, где должно */
 export const misplaced = () =>
-  [...Object.values(local), ...outbox()].filter((f) => ((f as LocalFile).at ?? 'app') !== storageTarget()).length
+  [...Object.values(local), ...outbox().filter(o => o.storage !== 'cloud')].filter((f) => ((f as LocalFile).at ?? 'app') !== storageTarget()).length
 const outboxName = (o: OutboxItem) => `up-${o.id.slice(3)}.${extOfName(o.name)}`
 
 // что лежит в общей/своей папке — один раз на заход, чтобы не перебирать папку на каждый трек
@@ -808,7 +836,7 @@ export function relocate(busy: (id: string) => boolean, onProgress?: (done: numb
     const p = storagePrefs()
     const target = storageTarget(p)
     const todo = Object.entries(local).filter(([id, f]) => (f.at ?? 'app') !== target && !busy(id))
-    const todoOut = outbox().filter((o) => (o.at ?? 'app') !== target && !busy(o.id))
+    const todoOut = outbox().filter((o) => o.storage !== 'cloud' && (o.at ?? 'app') !== target && !busy(o.id))
     let done = 0
     let moved = 0
     for (const [id, f] of todo) {

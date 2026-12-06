@@ -11,6 +11,7 @@ import { gzip } from 'node:zlib'
 import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest, type FastifyServerOptions } from 'fastify'
 import multipart from '@fastify/multipart'
 import fastifyStatic from '@fastify/static'
+import { Clouds, providers, provider } from './cloud.ts'
 import { Auth, userInfo, type UserRow } from './auth.ts'
 import type { Config } from './config.ts'
 import { openDb, getSetting, setSetting } from './db.ts'
@@ -61,7 +62,7 @@ interface Incoming {
 // возврат из Spotify после входа — браузер приходит со страницы Spotify без нашего токена, проверка по state
 const PUBLIC_API = new Set([
   '/api/health', '/api/auth/status', '/api/auth/setup', '/api/auth/login', '/api/auth/claim', '/api/auth/register', '/api/sync/pair',
-  '/api/integrations/spotify/callback',
+  '/api/integrations/spotify/callback', ...providers.map(p => `/api/cloud/${p}/callback`),
 ])
 
 export const VERSION: string = (() => {
@@ -177,6 +178,8 @@ export async function buildApp(
   }
   const schedule = startSchedule(lib, startScan)
   app.addHook('onClose', async () => schedule.stop())
+  const clouds = new Clouds(lib)
+  app.addHook('onClose', async () => clouds.stop())
   const integrations = new Integrations(lib)
   app.addHook('onClose', async () => integrations.stop())
   const telegram = new Telegram(lib)
@@ -1018,7 +1021,10 @@ export async function buildApp(
     return (typeof dev === 'string' && lib.device(me(req), dev)?.name) || auth.name(req.tokenId)
   }
 
-  app.post('/api/tracks', async (req, reply) => {
+  app.post<{ Querystring: { storage?: 'cloud' | 'both' } }>('/api/tracks',
+    { schema: { querystring: { type: 'object', properties: { storage: { type: 'string', enum: ['cloud', 'both'] } } } } },
+    async (req, reply) => {
+    if (req.query.storage) clouds.requireConnected(me(req))
     if (!req.isMultipart()) throw new HttpError(415, 'unsupported_media_type', 'Нужен multipart/form-data с полем file')
     const part = await req.file({ limits: { fileSize: cfg.maxUploadBytes, files: 1 } })
     if (!part) throw badRequest('Нет файла в поле file')
@@ -1043,6 +1049,14 @@ export async function buildApp(
       if (part.file.truncated) throw new HttpError(413, 'payload_too_large', 'Файл слишком большой')
       const fileHash = trackIdFromHash(hash.digest('hex'))
       const { track, created } = await lib.ingestUpload(me(req), tmp, fileHash, part.filename || `${fileHash}`, source)
+      if (req.query.storage) {
+        if (req.query.storage === 'cloud' && created) db.prepare('INSERT OR IGNORE INTO cloud_staging VALUES (?,?)').run(me(req), track.id)
+        if (req.query.storage === 'both') db.prepare('DELETE FROM cloud_staging WHERE user_id=? AND track_id=?').run(me(req), track.id)
+        const staged = db.prepare('SELECT 1 FROM cloud_staging WHERE user_id=? AND track_id=?').get(me(req), track.id)
+        const saved = await clouds.save(me(req), track.id, !!staged)
+        return reply.code(created ? 201 : 200).send(saved)
+      }
+      clouds.wake()
       return reply.code(created ? 201 : 200).send(track)
     } finally {
       incoming.delete(live.id)
@@ -1053,8 +1067,17 @@ export async function buildApp(
   app.get<{ Params: { id: string } }>('/api/tracks/:id/file', async (req, reply) => {
     const id = req.params.id
     const f = TRACK_ID_RE.test(id) ? lib.trackFile(me(req), id) : undefined
+    const t = lib.availableTrack(me(req), id)
+    if (t.cloud) {
+      if ((req.query as { warm?: string }).warm) return reply.code(204).send()
+      try {
+        return await clouds.stream(me(req), t, req, reply)
+      } catch (e) {
+        if (!f || reply.sent || reply.raw.destroyed) throw e
+        return sendRanged(req, reply.header('Cache-Control', 'private, no-store').type(AUDIO_MIME[f.format]), f.path, `"${t.hash}"`)
+      }
+    }
     if (!f) throw notFound('Файла трека нет')
-    const t = lib.track(me(req), id)!
     // качество потока (?q=128|192|320): пережатая копия MP3 из кэша; ?warm=1 — подготовить заранее и сразу ответить
     const q = wantTranscode((req.query as { q?: string }).q, f, t.duration)
     if (q) {
@@ -1163,6 +1186,8 @@ export async function buildApp(
       .get(me(req), hash) as { id: string } | undefined
     const tf = row && lib.trackFile(me(req), row.id)
     if (tf) return sendRanged(req, reply.header('Content-Type', AUDIO_MIME[tf.format] ?? 'application/octet-stream'), tf.path, `"${hash}"`)
+    const track = row && lib.track(me(req), row.id)
+    if (track?.cloud) return clouds.stream(me(req), track, req, reply)
     const c = journal.coverFile(me(req), hash)
     if (c && existsSync(c.path)) return sendRanged(req, reply.header('Content-Type', c.mime), c.path, `"${hash}"`)
     throw notFound('Файла с таким отпечатком здесь нет')
@@ -1181,6 +1206,9 @@ export async function buildApp(
     if (!tf) throw notFound('Трек не найден')
     return { lyrics: await readLyrics(tf.path) }
   })
+
+  app.post<{ Params: { id: string } }>('/api/tracks/:id/cloud', async req => clouds.save(me(req), req.params.id))
+  app.delete<{ Params: { id: string } }>('/api/tracks/:id/cloud', async req => clouds.remove(me(req), req.params.id))
 
   app.delete<{ Params: { id: string } }>('/api/tracks/:id', async (req, reply) => {
     await lib.deleteTrack(me(req), req.params.id)
@@ -1209,6 +1237,36 @@ export async function buildApp(
     if (!(SERVICES as string[]).includes(raw)) throw notFound('Такого сервиса нет')
     return raw as Service
   }
+  app.get('/api/cloud', async req => clouds.status(me(req)))
+  app.put<{ Params: { provider: string }; Body: { clientId: string; clientSecret: string; origin: string } }>(
+    '/api/cloud/:provider/config',
+    { schema: { body: { type: 'object', additionalProperties: false, required: ['clientId', 'clientSecret', 'origin'],
+      properties: { clientId: { type: 'string', minLength: 1, maxLength: 500 }, clientSecret: { type: 'string', minLength: 1, maxLength: 1000 }, origin: { type: 'string', minLength: 1, maxLength: 2048 } } } } },
+    async (req, reply) => {
+      clouds.configure(me(req), provider(req.params.provider), req.body.clientId, req.body.clientSecret, req.body.origin)
+      return reply.code(204).send()
+    },
+  )
+  app.post<{ Params: { provider: string } }>('/api/cloud/:provider/start', async req => clouds.start(me(req), provider(req.params.provider)))
+  app.post<{ Body: { state: string; code: string } }>('/api/cloud/yandex/confirm',
+    { schema: { body: { type: 'object', required: ['state', 'code'], additionalProperties: false,
+      properties: { state: { type: 'string', maxLength: 100 }, code: { type: 'string', minLength: 1, maxLength: 100 } } } } },
+    async (req, reply) => {
+      await clouds.confirm(me(req), req.body.state, req.body.code)
+      return reply.code(204).send()
+    },
+  )
+  app.delete<{ Params: { provider: string } }>('/api/cloud/:provider', async (req, reply) => {
+    clouds.disconnect(me(req), provider(req.params.provider))
+    return reply.code(204).send()
+  })
+  for (const p of providers) {
+    app.get<{ Querystring: { code?: string; state?: string } }>(`/api/cloud/${p}/callback`, async (req, reply) => {
+      await clouds.connect(p, req.query.state, req.query.code)
+      return reply.header('Cache-Control', 'no-store').type('text/plain; charset=utf-8').send('Хранилище подключено. Можно вернуться в MUSICH.')
+    })
+  }
+
   app.get('/api/integrations', async (req) => integrations.status(me(req)))
 
   // Telegram: музыка профиля — в библиотеку файлами. Вход аккаунтом: api_id/api_hash → номер → код → пароль (если есть)

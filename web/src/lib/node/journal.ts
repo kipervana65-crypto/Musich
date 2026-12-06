@@ -17,6 +17,7 @@ export interface JournalEvent {
 }
 
 const NODE_KEY = 'musich-node-id'
+const LOCAL_KEY = 'musich-journal-local'
 const JOURNAL_KEY = 'musich-journal'
 const NEXT_KEY = 'musich-journal-next' // следующий номер: события уходят, а номера не повторяются
 
@@ -73,15 +74,16 @@ export function observe(hlc: string) {
 // ---------- журнал ----------
 
 export const pending = (): JournalEvent[] => read<JournalEvent[]>(JOURNAL_KEY, [])
+export const localPending = (): JournalEvent[] => read<JournalEvent[]>(LOCAL_KEY, [])
 
-export function append(type: JournalEvent['type'], key: string, field: string, value?: unknown): JournalEvent {
-  const list = pending()
+export function append(type: JournalEvent['type'], key: string, field: string, value?: unknown, localOnly = false): JournalEvent {
+  const list = localOnly ? localPending() : pending()
   for (const e of list.slice(-1)) observe(e.hlc)
-  const node = nodeId()
+  const node = localOnly ? 'local-' + nodeId() : nodeId()
   const n = Math.max(read<number>(NEXT_KEY, 1), (list[list.length - 1]?.n ?? 0) + 1)
   const e: JournalEvent = { id: `${node}:${n}`, node, n, hlc: tick(), type, key, field, value, base: null }
-  write(JOURNAL_KEY, [...list, e])
-  write(NEXT_KEY, n + 1)
+  write(localOnly ? LOCAL_KEY : JOURNAL_KEY, [...list, e])
+  if (!localOnly) write(NEXT_KEY, n + 1)
   return e
 }
 
@@ -106,6 +108,16 @@ export function remap(map: Map<string, string>) {
     return { ...e, key, value }
   })
   if (changed) write(JOURNAL_KEY, list)
+  const keep: JournalEvent[] = []
+  for (const e of localPending()) {
+    const key = swap(e.key) as string
+    const v = e.value as { track?: string; after?: string | null } | undefined
+    const value = v && typeof v === 'object' && 'track' in v ? { ...v, track: swap(v.track), after: swap(v.after) } : e.value
+    const refs = [key, (value as typeof v)?.track, (value as typeof v)?.after]
+    if (refs.some(ref => typeof ref === 'string' && (ref.startsWith('up:') || ref.startsWith('yd-')))) keep.push({ ...e, key, value })
+    else append(e.type, key, e.field, value)
+  }
+  write(LOCAL_KEY, keep)
 }
 
 /** Свой плейлист «слился» с серверным того же имени: события про него — на серверный id, создание не нужно */
@@ -141,7 +153,7 @@ type FoldPlaylist = { id: string; name: string; description: string; trackIds: s
  * Накладывает события журнала на треки и плейлисты на экране. Порядок — как в журнале (свои события и так идут
  * по времени). Плейлисты, созданные на телефоне, появляются здесь же; удалённые — пропадают
  */
-export function fold<T extends FoldTrack, P extends FoldPlaylist>(tracks: T[], playlists: P[], events = pending()): { tracks: T[]; playlists: P[] } {
+export function fold<T extends FoldTrack, P extends FoldPlaylist>(tracks: T[], playlists: P[], events = [...pending(), ...localPending()].sort((a, b) => a.hlc.localeCompare(b.hlc))): { tracks: T[]; playlists: P[] } {
   if (!events.length) return { tracks, playlists }
   const t = new Map(tracks.map((x) => [x.id, x]))
   const p = new Map<string, P | null>(playlists.map((x) => [x.id, x]))
@@ -205,20 +217,22 @@ export function renumber() {
 /** Убрать события про треки, которых больше нет (файл с телефона сервер не принял, трек удалили до отправки) —
  *  иначе sendable так и стоял бы перед ними */
 export function prune(gone: (trackId: string) => boolean) {
-  const list = pending()
-  let changed = false
-  const keep = list
-    .filter((e) => {
-      const v = e.value as { track?: string } | undefined
-      return !(gone(e.key) || (v?.track && gone(v.track)))
-    })
-    .map((e) => {
-      const v = e.value as { after?: string | null } | undefined
-      if (v && typeof v === 'object' && typeof v.after === 'string' && gone(v.after)) {
-        changed = true
-        return { ...e, value: { ...v, after: null } }
-      }
-      return e
-    })
-  if (changed || keep.length !== list.length) write(JOURNAL_KEY, keep)
+  for (const storage of [JOURNAL_KEY, LOCAL_KEY]) {
+    const list = read<JournalEvent[]>(storage, [])
+    let changed = false
+    const keep = list
+      .filter((e) => {
+        const v = e.value as { track?: string } | undefined
+        return !(gone(e.key) || (v?.track && gone(v.track)))
+      })
+      .map((e) => {
+        const v = e.value as { after?: string | null } | undefined
+        if (v && typeof v === 'object' && typeof v.after === 'string' && gone(v.after)) {
+          changed = true
+          return { ...e, value: { ...v, after: null } }
+        }
+        return e
+      })
+    if (changed || keep.length !== list.length) write(storage, keep)
+  }
 }

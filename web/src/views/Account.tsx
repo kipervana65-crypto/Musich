@@ -10,6 +10,7 @@ import { toCoverDataUrl } from '../lib/covers'
 import { isHost } from '../mode'
 import { usePick, useStore } from '../store'
 import { PageTitle } from './Library'
+import { DirectYandex } from '../components/DirectYandex'
 import { Integrations, Logo, SERVICES } from '../components/Integrations'
 import { ScrobbleRows } from './Settings'
 
@@ -58,6 +59,7 @@ export function AccountPage() {
           {online && !viewing && <Devices />}
         </div>
         <div className="flex min-w-0 flex-col gap-3">
+          {!online && !viewing && <DirectYandex />}
           {online && !viewing && <IntegrationsRow />}
           {online && !viewing && <Security />}
         </div>

@@ -578,6 +578,36 @@ const MIGRATIONS: string[] = [
   `
   ALTER TABLE devices ADD COLUMN info TEXT;
   `,
+  `
+  CREATE TABLE cloud_accounts (
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    provider TEXT NOT NULL, account TEXT NOT NULL,
+    access TEXT NOT NULL, refresh TEXT NOT NULL, expires INTEGER NOT NULL,
+    error TEXT, PRIMARY KEY(user_id, provider)
+  );
+  CREATE TABLE cloud_files (
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    track_id TEXT NOT NULL REFERENCES tracks(id) ON DELETE CASCADE,
+    hash TEXT NOT NULL, provider TEXT NOT NULL, account TEXT NOT NULL,
+    remote TEXT NOT NULL, ready INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY(track_id, hash, provider, account)
+  );
+  CREATE INDEX cloud_files_user ON cloud_files(user_id, provider, account, ready);
+  `,
+  `
+  CREATE TABLE cloud_exclusions (
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    track_id TEXT NOT NULL REFERENCES tracks(id) ON DELETE CASCADE,
+    PRIMARY KEY (user_id, track_id)
+  );
+  `,
+  `
+  CREATE TABLE cloud_staging (
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    track_id TEXT NOT NULL REFERENCES tracks(id) ON DELETE CASCADE,
+    PRIMARY KEY (user_id, track_id)
+  );
+  `,
 ]
 
 export function getSetting(db: Db, key: string): string | undefined {
